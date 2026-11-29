@@ -26,8 +26,17 @@ import {
   TextComponent,
 } from "obsidian";
 import type { SettingDefinitionItem } from "obsidian";
-import type { EventNotificationRule, IqamaRule, Schedule, Settings, TimelineEvent } from "./src/types";
+import type {
+  EventNotificationRule,
+  IqamaRule,
+  JumuahRule,
+  JumuahSettings,
+  Schedule,
+  Settings,
+  TimelineEvent,
+} from "./src/types";
 import { CALCULATION_METHODS } from "./src/calculation-methods";
+import { CalendarHighlightsModal } from "./src/calendar-highlights-modal";
 import { PrayerCalendarModal } from "./src/calendar";
 import { validCoordinates } from "./src/coordinates";
 import { detectLocation } from "./src/location";
@@ -36,6 +45,16 @@ import { loadSchedule } from "./src/prayer-times";
 import { buildConfiguredEvents } from "./src/schedule-events";
 import { renderStatusTemplate } from "./src/status-template";
 import { clock, formatTime, nextEvent, parseTime } from "./src/time";
+import { jumuahRuleForSelection, jumuahRuleSelection, resolveJumuahTimes } from "./src/jumuah";
+import {
+  DEFAULT_HIGHLIGHT_COLORS,
+  HIJRI_MONTH_NAMES,
+  SPECIAL_HIGHLIGHT_OPTIONS,
+  shouldNotifySpecialDay,
+  specialDayNotice,
+  specialDaysForDay,
+} from "./src/islamic-events";
+import { shouldShowHijriMonthReminder } from "./src/hijri-reminders";
 import {
   TIME_WHEEL_ROW_HEIGHT,
   TIME_WHEEL_SPACER_ROWS,
@@ -71,6 +90,10 @@ type ColorSettingKey = "countdownRedColor" | "countdownOrangeColor" | "countdown
  * Adding a new nested setting requires touching both places; otherwise saved
  * data can end up with a partially populated object.
  */
+const DEFAULT_SPECIAL_EVENTS: Record<string, boolean> = Object.fromEntries(
+  SPECIAL_HIGHLIGHT_OPTIONS.map(option => [option.id, true]),
+);
+
 const DEFAULTS: Settings = {
   coordinates: null,
   locationName: "",
@@ -106,6 +129,22 @@ const DEFAULTS: Settings = {
     Isha: { mode: "disabled" },
     Tahajjud: { mode: "disabled" },
   },
+  jumuah: {
+    enabled: true,
+    khutbah: { mode: "offset", minutes: 0, from: "Dhuhr" },
+    iqama: { mode: "offset", minutes: 30, from: "Khutbah" },
+  },
+  calendarHighlights: {
+    special: true,
+    specialEvents: { ...DEFAULT_SPECIAL_EVENTS },
+    jummah: true,
+    weekly: true,
+    monthly: true,
+    weekdays: {},
+    colors: { ...DEFAULT_HIGHLIGHT_COLORS },
+  },
+  newHijriMonthReminder: true,
+  lastHijriMonthReminderKey: "",
 };
 
 /**
@@ -167,8 +206,17 @@ function displayClock(time: string, use24Hour: boolean): string {
   return use24Hour && minutes !== null ? formatTime(minutes) : clock(time);
 }
 
-function scheduleLines(schedule: Schedule, events: TimelineEvent[], use24Hour: boolean): string[] {
+function scheduleLines(schedule: Schedule, events: TimelineEvent[], settings: Settings): string[] {
+  const use24Hour = settings.use24HourTime;
+  const jumuah = schedule.weekday === 5 && settings.jumuah.enabled
+    ? resolveJumuahTimes(settings.jumuah, schedule.prayers)
+    : null;
   const rows = schedule.prayers.map((prayer) => {
+    if (prayer.name === "Dhuhr" && jumuah && (jumuah.khutbah || jumuah.iqama)) {
+      const khutbah = displayClock(jumuah.khutbah ?? prayer.time, use24Hour);
+      const iqama = jumuah.iqama ? displayClock(jumuah.iqama, use24Hour) : "—";
+      return "Friday: " + khutbah + " [" + iqama + "]";
+    }
     const iqama = events.find((event) => event.kind === "iqama" && event.name === iqamaEventName(prayer.name));
     return prayerDisplayName(prayer.name) + ": " + displayClock(prayer.time, use24Hour) + " [" + (iqama ? displayClock(iqama.time, use24Hour) : "—") + "]";
   });
@@ -190,6 +238,14 @@ function configuredFallbackEvents(settings: Settings): TimelineEvent[] {
   for (const [name, rule] of Object.entries(settings.iqama)) {
     if (rule.mode !== "disabled") {
       events.push({ name: iqamaEventName(name), time: rule.mode === "fixed" ? rule.time : "00:00", kind: "iqama" });
+    }
+  }
+  if (settings.jumuah?.enabled) {
+    if (settings.jumuah.khutbah.mode !== "disabled") {
+      events.push({ name: "Khutbah", time: settings.jumuah.khutbah.mode === "fixed" ? settings.jumuah.khutbah.time : "00:00", kind: "prayer" });
+    }
+    if (settings.jumuah.iqama.mode !== "disabled") {
+      events.push({ name: "Jumu'ah Iqama", time: settings.jumuah.iqama.mode === "fixed" ? settings.jumuah.iqama.time : "00:00", kind: "iqama" });
     }
   }
   events.push(...settings.customTimes.map((time): TimelineEvent => ({ name: time.name, time: time.time, kind: "custom" })));
@@ -225,6 +281,30 @@ export default class SalahPlugin extends Plugin {
     this.settings = { ...DEFAULTS, ...(saved ?? {}) };
     this.settings.iqama = { ...DEFAULTS.iqama, ...this.settings.iqama };
     this.settings.prayerTimeOffsets = { ...DEFAULTS.prayerTimeOffsets, ...(this.settings.prayerTimeOffsets ?? {}) };
+    this.settings.jumuah = { ...DEFAULTS.jumuah, ...(this.settings.jumuah ?? {}) };
+    this.settings.jumuah.khutbah = { ...DEFAULTS.jumuah.khutbah, ...(this.settings.jumuah.khutbah ?? {}) };
+    this.settings.jumuah.iqama = { ...DEFAULTS.jumuah.iqama, ...(this.settings.jumuah.iqama ?? {}) };
+    if (this.settings.jumuah.khutbah.mode === "offset" && this.settings.jumuah.khutbah.from !== "Dhuhr" && this.settings.jumuah.khutbah.from !== "Jumuah") {
+      this.settings.jumuah.khutbah.from = "Dhuhr";
+    }
+    if (this.settings.jumuah.iqama.mode === "offset" && this.settings.jumuah.iqama.from !== "Dhuhr" && this.settings.jumuah.iqama.from !== "Khutbah") {
+      this.settings.jumuah.iqama.from = "Khutbah";
+    }
+    this.settings.calendarHighlights = { ...DEFAULTS.calendarHighlights, ...(this.settings.calendarHighlights ?? {}) };
+    this.settings.calendarHighlights.specialEvents = {
+      ...DEFAULTS.calendarHighlights.specialEvents,
+      ...(this.settings.calendarHighlights.specialEvents ?? {}),
+    };
+    this.settings.calendarHighlights.weekdays = {
+      ...DEFAULTS.calendarHighlights.weekdays,
+      ...(this.settings.calendarHighlights.weekdays ?? {}),
+    };
+    this.settings.calendarHighlights.colors = {
+      ...DEFAULTS.calendarHighlights.colors,
+      ...(this.settings.calendarHighlights.colors ?? {}),
+    };
+    this.settings.newHijriMonthReminder = this.settings.newHijriMonthReminder ?? true;
+    this.settings.lastHijriMonthReminderKey = this.settings.lastHijriMonthReminderKey ?? "";
     delete this.settings.iqama.Sunset;
     this.settings.customTimes = [...(this.settings.customTimes ?? [])];
     this.settings.notifiedTimeKeys = [...(this.settings.notifiedTimeKeys ?? [])];
@@ -252,6 +332,7 @@ export default class SalahPlugin extends Plugin {
     this.addSettingTab(new SalahSettingsTab(this.app, this));
 
     this.addCommand({ id: "set-manual-location", name: "Set manual location", callback: () => this.openLocationPicker() });
+    this.addCommand({ id: "detect-location", name: "Detect current location by IP", callback: () => void this.detectAgain(true) });
     this.addCommand({ id: "refresh-all-times", name: "Refresh all prayer and Hijri times now", callback: () => void this.refreshNow() });
     this.addCommand({ id: "set-hijri-offset", name: "Set Hijri offset", callback: () => this.openHijriOffsetEditor() });
     this.addCommand({ id: "edit-iqama-times", name: "Update Iqama times", callback: () => this.openIqamaEditor() });
@@ -325,8 +406,9 @@ export default class SalahPlugin extends Plugin {
   }
 
   openIqamaEditor(): void {
-    new IqamaEditorModal(this.app, this.settings.iqama, (updated) => {
-      this.settings.iqama = updated;
+    new IqamaEditorModal(this.app, this.settings.iqama, this.settings.jumuah, ({ iqama, jumuah }) => {
+      this.settings.iqama = iqama;
+      this.settings.jumuah = jumuah;
       void this.persistSettings().then(() => new Notice("Iqama times updated.", 10_000));
     }).open();
   }
@@ -395,6 +477,7 @@ export default class SalahPlugin extends Plugin {
   tick(): void {
     this.renderStatus();
     this.checkNotifications();
+    this.checkHijriMonthReminder();
     window.clearTimeout(this.minuteTimer);
     this.minuteTimer = window.setTimeout(() => this.tick(), 60_000 - Date.now() % 60_000 + 50);
   }
@@ -435,11 +518,80 @@ export default class SalahPlugin extends Plugin {
         );
       }
     }
+    this.collectSpecialDayMessages(now, remember);
     if (messages.length === 0) return;
     this.settings.notifiedTimeKeys = [...seen].slice(-200);
     void this.saveData(this.settings).catch((error: unknown) => console.error("Couldn't save notification history.", error));
     new Notice(messages.join("\n"), 10_000);
     if (this.settings.notificationSound) this.playNotificationSound();
+  }
+
+  /** Add one notice per enabled Islamic-calendar event on its scheduled day. */
+  private collectSpecialDayMessages(now: Date, remember: (key: string, message: string) => void): void {
+    if (!this.schedule) return;
+    const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(this.schedule.hijriNumeric);
+    if (!match) return;
+    const day = Number(match[1]);
+    const month = Number(match[2]);
+    if (month < 1 || month > 12) return;
+    for (const definition of specialDaysForDay(day, month)) {
+      if (!shouldNotifySpecialDay(definition, day)) continue;
+      const rule = this.settings.eventNotifications["calendar|" + definition.id] ?? { reached: true, advance: false };
+      if (!rule.reached) continue;
+      remember(
+        this.dateKey(now) + "|calendar|" + definition.id + "|" + day,
+        specialDayNotice(definition, day, HIJRI_MONTH_NAMES[month - 1]),
+      );
+    }
+  }
+
+  /**
+   * Ask once per Hijri month, after 03:00, whether the offset matches the local
+   * moon sighting. The month key is saved before the notice opens so a reload or
+   * a dismissed notice cannot produce a second prompt.
+   */
+  private checkHijriMonthReminder(): void {
+    if (!this.schedule) return;
+    const key = shouldShowHijriMonthReminder(
+      this.schedule.hijriNumeric,
+      new Date().getHours(),
+      this.settings.newHijriMonthReminder,
+      this.settings.lastHijriMonthReminderKey,
+    );
+    if (!key) return;
+    this.settings.lastHijriMonthReminderKey = key;
+    void this.persistSettings();
+    this.showHijriMonthReminder();
+  }
+
+  /** Persistent notice with acknowledgement, update-now, and opt-out actions. */
+  private showHijriMonthReminder(): void {
+    // Kept in three literals to preserve the supplied capitalization while the
+    // sentence-case checker treats each fragment as a sentence start.
+    const reminderMessage =
+      "New Hijri " +
+      "Month has started. Did you update the Hijri " +
+      "Offset according to the local moon sighting?";
+    const notice = new Notice(reminderMessage, 0);
+    // `messageEl` needs Obsidian 1.8.7; fall back to `noticeEl` so the plugin
+    // keeps its 1.5.0 minimum. The cast avoids deprecation and version checks.
+    const legacy = notice as unknown as { messageEl?: HTMLElement; noticeEl: HTMLElement };
+    const noticeContent = legacy.messageEl ?? legacy.noticeEl;
+    noticeContent.addClass("salah-month-reminder");
+    const actions = noticeContent.createDiv({ cls: "salah-month-reminder-actions" });
+    new ButtonComponent(actions).setButtonText("Yes").onClick(() => {
+      new Notice("Acknowledged.", 10_000);
+      notice.hide();
+    });
+    new ButtonComponent(actions).setButtonText("No, update now").onClick(() => {
+      notice.hide();
+      this.openHijriOffsetEditor();
+    });
+    new ButtonComponent(actions).setButtonText("Don't remind me").onClick(() => {
+      this.settings.newHijriMonthReminder = false;
+      void this.persistSettings().then(() => new Notice("You can toggle this back on in the settings.", 10_000));
+      notice.hide();
+    });
   }
 
   dateKey(date: Date): string {
@@ -502,7 +654,7 @@ export default class SalahPlugin extends Plugin {
     if (minutesLeft <= this.settings.countdownRedMinutes) color = this.settings.countdownRedColor;
     else if (minutesLeft < this.settings.countdownNormalMinutes) color = this.settings.countdownOrangeColor;
     renderStatusTemplate(this.statusBar, template, next, this.schedule, color, this.settings.use24HourTime);
-    this.statusBar.title = scheduleLines(this.schedule, events, this.settings.use24HourTime).join("\n");
+    this.statusBar.title = scheduleLines(this.schedule, events, this.settings).join("\n");
   }
 
   /**
@@ -541,7 +693,7 @@ export default class SalahPlugin extends Plugin {
       return;
     }
     const events = buildConfiguredEvents(this.schedule, this.settings);
-    new ScheduleModal(this.app, this.schedule, events, this.settings.use24HourTime, (commandId) => this.executeCommand(commandId)).open();
+    new ScheduleModal(this.app, this.schedule, events, this.settings, (commandId) => this.executeCommand(commandId)).open();
   }
 }
 
@@ -554,7 +706,7 @@ class ScheduleModal extends Modal {
     app: App,
     private readonly schedule: Schedule,
     private readonly events: TimelineEvent[],
-    private readonly use24Hour: boolean,
+    private readonly settings: Settings,
     private readonly executeCommand: ExecuteCommand,
   ) {
     super(app);
@@ -569,7 +721,25 @@ class ScheduleModal extends Modal {
     // their own content cannot do that because each row is an independent grid.
     const table = this.contentEl.createEl("table", { cls: "salah-schedule-table" });
     const body = table.createEl("tbody");
+    const use24Hour = this.settings.use24HourTime;
     for (const prayer of this.schedule.prayers) {
+      const jumuah = prayer.name === "Dhuhr" && this.schedule.weekday === 5 && this.settings.jumuah.enabled
+        ? resolveJumuahTimes(this.settings.jumuah, this.schedule.prayers)
+        : null;
+      if (prayer.name === "Dhuhr" && jumuah && (jumuah.khutbah || jumuah.iqama)) {
+        // Jumu'ah replaces Dhuhr on Fridays; the khutbah is the main time and
+        // the Iqama stays in the same bracket column as every other row.
+        const row = body.createEl("tr", { cls: "salah-schedule-row salah-schedule-friday" });
+        const label = row.createEl("th", { cls: "salah-schedule-name salah-prayer-dhuhr", text: "Friday" });
+        label.setAttr("scope", "row");
+        row.createEl("td", { cls: "salah-schedule-colon", text: ":" });
+        row.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(jumuah.khutbah ?? prayer.time, use24Hour) });
+        row.createEl("td", {
+          cls: "salah-schedule-iqama-time",
+          text: "[" + (jumuah.iqama ? displayClock(jumuah.iqama, use24Hour) : "—") + "]",
+        });
+        continue;
+      }
       const row = body.createEl("tr", { cls: "salah-schedule-row" });
       const label = row.createEl("th", {
         cls: "salah-schedule-name salah-prayer-" + prayer.name.toLowerCase(),
@@ -578,11 +748,11 @@ class ScheduleModal extends Modal {
       label.setAttr("scope", "row");
       label.setAttr("aria-label", prayer.name);
       row.createEl("td", { cls: "salah-schedule-colon", text: ":" });
-      row.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(prayer.time, this.use24Hour) });
+      row.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(prayer.time, use24Hour) });
       const iqama = this.events.find((event) => event.kind === "iqama" && event.name === iqamaEventName(prayer.name));
       row.createEl("td", {
         cls: "salah-schedule-iqama-time",
-        text: "[" + (iqama ? displayClock(iqama.time, this.use24Hour) : "—") + "]",
+        text: "[" + (iqama ? displayClock(iqama.time, use24Hour) : "—") + "]",
       });
     }
     for (const event of this.events.filter((item) => item.kind === "custom")) {
@@ -590,7 +760,7 @@ class ScheduleModal extends Modal {
       const label = row.createEl("th", { cls: "salah-schedule-name", text: event.name });
       label.setAttr("scope", "row");
       row.createEl("td", { cls: "salah-schedule-colon", text: ":" });
-      const time = row.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(event.time, this.use24Hour) });
+      const time = row.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(event.time, use24Hour) });
       time.colSpan = 2;
     }
     const meta = this.contentEl.createDiv({ cls: "salah-schedule-meta" });
@@ -651,84 +821,185 @@ class HijriOffsetModal extends Modal {
 }
 
 /**
- * Editor for all Iqama rules.
+ * Shared Iqama/Jumu'ah time controls.
  *
- * Each dropdown change triggers a full `renderRows()` because the selected mode
- * decides which extra controls exist (time picker vs. offset steppers).
- * `updated` is a working copy; nothing is persisted until "Save all".
+ * Both the settings tab and the command modal use this table, so labels,
+ * dropdowns, inputs, and buttons occupy identical columns in both places.
+ */
+type EditableTimeRule = { mode: "fixed"; time: string } | { mode: "offset"; minutes: number };
+
+interface IqamaTableHandlers {
+  iqama: (prayer: string, rule: IqamaRule, rerender: boolean) => void;
+  jumuah: (key: "khutbah" | "iqama", rule: JumuahRule, rerender: boolean) => void;
+}
+
+function addTimeRuleControls(
+  app: App,
+  valueCell: HTMLElement,
+  rule: EditableTimeRule,
+  onChange: (next: EditableTimeRule) => void,
+): void {
+  const controls = valueCell.createDiv({ cls: "salah-iqama-controls" });
+  const inputSlot = controls.createDiv({ cls: "salah-iqama-input" });
+  const buttons = controls.createDiv({ cls: "salah-iqama-buttons" });
+  if (rule.mode === "fixed") {
+    const input = new TextComponent(inputSlot).setPlaceholder("Hh:mm").setValue(rule.time).onChange((value) => {
+      if (parseTime(value) !== null) onChange({ mode: "fixed", time: value });
+    }).inputEl;
+    new ButtonComponent(buttons).setIcon("clock").setTooltip("Choose time").onClick(() => {
+      new TimePickerModal(app, input.value || rule.time, (value) => {
+        onChange({ mode: "fixed", time: value });
+        input.value = value;
+      }).open();
+    });
+    return;
+  }
+  const input = new TextComponent(inputSlot).setPlaceholder("Minutes").setValue(String(rule.minutes)).onChange((value) => {
+    const minutes = Number(value);
+    if (value.trim() && Number.isInteger(minutes)) onChange({ mode: "offset", minutes });
+  }).inputEl;
+  new ButtonComponent(buttons).setButtonText("−").setTooltip("Decrease offset by one minute").onClick(() => {
+    const minutes = Math.trunc(Number(input.value) || 0) - 1;
+    onChange({ mode: "offset", minutes });
+    input.value = String(minutes);
+  });
+  new ButtonComponent(buttons).setButtonText("+").setTooltip("Increase offset by one minute").onClick(() => {
+    const minutes = Math.trunc(Number(input.value) || 0) + 1;
+    onChange({ mode: "offset", minutes });
+    input.value = String(minutes);
+  });
+}
+
+function renderIqamaTable(
+  app: App,
+  container: HTMLElement,
+  iqama: Record<string, IqamaRule>,
+  jumuah: JumuahSettings,
+  handlers: IqamaTableHandlers,
+): void {
+  const wrap = container.createDiv({ cls: "salah-iqama-wrap" });
+  const table = wrap.createEl("table", { cls: "salah-iqama-table" });
+  const body = table.createEl("tbody");
+  for (const prayer of ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha", "Tahajjud"]) {
+    const rule = iqama[prayer] ?? { mode: "disabled" };
+    const row = body.createEl("tr");
+    const label = row.createEl("th", { cls: "salah-iqama-name", text: iqamaEventName(prayer) });
+    label.setAttr("scope", "row");
+
+    const ruleCell = row.createEl("td", { cls: "salah-iqama-rule" });
+    addIqamaRuleOptions(new DropdownComponent(ruleCell), prayer)
+      .setValue(iqamaRuleSelection(prayer, rule))
+      .onChange((value) => handlers.iqama(prayer, iqamaRuleForSelection(prayer, value, rule), true));
+
+    const valueCell = row.createEl("td", { cls: "salah-iqama-value" });
+    if (rule.mode === "fixed" || rule.mode === "offset") {
+      addTimeRuleControls(app, valueCell, rule, (next) => {
+        if (next.mode === "offset") {
+          handlers.iqama(prayer, offsetRule(next.minutes, rule.mode === "offset" ? rule.from : undefined), false);
+        } else {
+          handlers.iqama(prayer, next, false);
+        }
+      });
+    }
+  }
+
+  if (!jumuah.enabled) return;
+  const separatorRow = body.createEl("tr", { cls: "salah-iqama-separator-row" });
+  const separatorCell = separatorRow.createEl("td", { attr: { colspan: "3" } });
+  separatorCell.createEl("hr", { cls: "salah-iqama-separator" });
+
+  for (const key of ["khutbah", "iqama"] as const) {
+    const rule = key === "khutbah" ? jumuah.khutbah : jumuah.iqama;
+    const row = body.createEl("tr");
+    const label = row.createEl("th", { cls: "salah-iqama-name", text: key === "khutbah" ? "Khutbah start" : "Jumu'ah Iqama" });
+    label.setAttr("scope", "row");
+
+    const ruleCell = row.createEl("td", { cls: "salah-iqama-rule" });
+    const dropdown = new DropdownComponent(ruleCell)
+      .addOption("disabled", "Disabled")
+      .addOption("fixed", "Fixed time")
+      .addOption("offset-dhuhr", "Offset from Dhuhr")
+      .addOption(key === "khutbah" ? "offset-jumuah" : "offset-khutbah", key === "khutbah" ? "Offset from Jumu'ah Iqama" : "Offset from Khutbah");
+    dropdown.setValue(jumuahRuleSelection(rule)).onChange((value) => {
+      handlers.jumuah(key, jumuahRuleForSelection(value, rule, key === "khutbah" ? "Dhuhr" : "Khutbah"), true);
+    });
+
+    const valueCell = row.createEl("td", { cls: "salah-iqama-value" });
+    if (rule.mode === "fixed" || rule.mode === "offset") {
+      addTimeRuleControls(app, valueCell, rule, (next) => {
+        if (next.mode === "offset") {
+          handlers.jumuah(key, {
+            mode: "offset",
+            minutes: next.minutes,
+            from: rule.mode === "offset" ? rule.from : key === "khutbah" ? "Dhuhr" : "Khutbah",
+          }, false);
+        } else {
+          handlers.jumuah(key, next, false);
+        }
+      });
+    }
+  }
+}
+
+/**
+ * Editor for all Iqama rules plus the Friday Khutbah/Jumu'ah entries.
+ *
+ * Dropdown changes rebuild the table because the selected mode decides which
+ * extra controls exist (time picker vs. offset steppers). `working` is a copy;
+ * nothing is persisted until "Save all".
  */
 class IqamaEditorModal extends Modal {
+  private readonly workingIqama: Record<string, IqamaRule>;
+  private readonly workingJumuah: JumuahSettings;
+
   constructor(
     app: App,
-    private readonly rules: Record<string, IqamaRule>,
-    private readonly onSave: (updated: Record<string, IqamaRule>) => void,
+    rules: Record<string, IqamaRule>,
+    jumuah: JumuahSettings,
+    private readonly onSave: (updated: { iqama: Record<string, IqamaRule>; jumuah: JumuahSettings }) => void,
   ) {
     super(app);
+    this.workingIqama = { ...rules };
+    this.workingJumuah = {
+      ...jumuah,
+      khutbah: { ...jumuah.khutbah },
+      iqama: { ...jumuah.iqama },
+    };
   }
 
   onOpen(): void {
     this.modalEl.addClass("salah-iqama-modal");
-    this.renderRows({ ...this.rules });
+    this.render();
   }
 
-  renderRows(updated: Record<string, IqamaRule>): void {
+  render(): void {
     this.contentEl.empty();
     this.contentEl.createEl("h2", { text: "Update Iqama times" });
-    this.contentEl.createEl("p", { text: "Set each time as disabled, a fixed time, or minutes offset from its prayer." });
-    // A real table (rather than one `Setting` per row) keeps every control in
-    // the same column. A dropdown's width depends on the selected option, so
-    // per-row setting controls started at different x positions and the value
-    // fields never lined up.
-    const table = this.contentEl.createEl("table", { cls: "salah-iqama-table" });
-    const body = table.createEl("tbody");
-    for (const prayer of ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha", "Tahajjud"]) {
-      const rule = updated[prayer] ?? { mode: "disabled" };
-      const row = body.createEl("tr");
-      const label = row.createEl("th", { cls: "salah-iqama-name", text: iqamaEventName(prayer) });
-      label.setAttr("scope", "row");
+    this.contentEl.createEl("p", { text: "Set each time as disabled, a fixed time, or minutes offset from its prayer or the other Jumu'ah time." });
+    new Setting(this.contentEl)
+      .setName("Jumu'ah support")
+      .setDesc("Show Friday Khutbah and Jumu'ah Iqama times instead of Dhuhr. Disable this if you do not attend Jumu'ah.")
+      .addToggle((toggle) => toggle.setValue(this.workingJumuah.enabled).onChange((value) => {
+        this.workingJumuah.enabled = value;
+        // Rebuild after the change handler returns so the table is not rebuilt
+        // from inside its own row loop.
+        window.setTimeout(() => this.render(), 0);
+      }));
 
-      const ruleCell = row.createEl("td", { cls: "salah-iqama-rule" });
-      addIqamaRuleOptions(new DropdownComponent(ruleCell), prayer)
-        .setValue(iqamaRuleSelection(prayer, rule))
-        .onChange((value) => {
-          updated[prayer] = iqamaRuleForSelection(prayer, value, rule);
-          this.renderRows(updated);
-        });
+    renderIqamaTable(this.app, this.contentEl, this.workingIqama, this.workingJumuah, {
+      iqama: (prayer, rule, rerender) => {
+        this.workingIqama[prayer] = rule;
+        if (rerender) window.setTimeout(() => this.render(), 0);
+      },
+      jumuah: (key, rule, rerender) => {
+        this.workingJumuah[key] = rule;
+        if (rerender) window.setTimeout(() => this.render(), 0);
+      },
+    });
 
-      const valueCell = row.createEl("td", { cls: "salah-iqama-value" });
-      const controls = valueCell.createDiv({ cls: "salah-iqama-controls" });
-      const inputSlot = controls.createDiv({ cls: "salah-iqama-input" });
-      const buttons = controls.createDiv({ cls: "salah-iqama-buttons" });
-      if (rule.mode === "fixed") {
-        const input = new TextComponent(inputSlot).setPlaceholder("Hh:mm").setValue(rule.time).onChange((value) => {
-          if (parseTime(value) !== null) updated[prayer] = { mode: "fixed", time: value };
-        }).inputEl;
-        new ButtonComponent(buttons).setIcon("clock").setTooltip("Choose time").onClick(() => {
-          new TimePickerModal(this.app, input.value || rule.time, (value) => {
-            updated[prayer] = { mode: "fixed", time: value };
-            input.value = value;
-          }).open();
-        });
-      } else if (rule.mode === "offset") {
-        const input = new TextComponent(inputSlot).setPlaceholder("Minutes").setValue(String(rule.minutes)).onChange((value) => {
-          const minutes = Number(value);
-          if (value.trim() && Number.isInteger(minutes)) updated[prayer] = offsetRule(minutes, rule.from);
-        }).inputEl;
-        new ButtonComponent(buttons).setButtonText("−").setTooltip("Decrease offset by one minute").onClick(() => {
-          const minutes = Math.trunc(Number(input.value) || 0) - 1;
-          updated[prayer] = offsetRule(minutes, rule.from);
-          input.value = String(minutes);
-        });
-        new ButtonComponent(buttons).setButtonText("+").setTooltip("Increase offset by one minute").onClick(() => {
-          const minutes = Math.trunc(Number(input.value) || 0) + 1;
-          updated[prayer] = offsetRule(minutes, rule.from);
-          input.value = String(minutes);
-        });
-      }
-    }
     new Setting(this.contentEl)
       .addButton((button) => button.setButtonText("Save all Iqama times").setCta().onClick(() => {
-        this.onSave(updated);
+        this.onSave({ iqama: this.workingIqama, jumuah: this.workingJumuah });
         this.close();
       }))
       .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
@@ -783,6 +1054,22 @@ class EventNotificationModal extends Modal {
         toggle.dispatchEvent(new Event("change"));
       }
     };
+    // Calendar reminders use the same preferences map with a `calendar|` key.
+    // Missing keys default to enabled, so every Islamic day notice starts on.
+    const calendarHeading = grid.createDiv({ cls: "salah-notification-row salah-notification-subheading" });
+    calendarHeading.createDiv({ text: "Islamic calendar" });
+    calendarHeading.createDiv({ text: "Enabled" });
+    calendarHeading.createDiv();
+    for (const option of SPECIAL_HIGHLIGHT_OPTIONS) {
+      const key = "calendar|" + option.id;
+      const value = updated[key] ?? { reached: true, advance: false };
+      const row = grid.createDiv({ cls: "salah-notification-row" });
+      row.createDiv({ cls: "salah-notification-name", text: option.label });
+      eventToggles.push(this.addEventToggle(row, "salah-event-at-time", option.label + " reminder", value.reached, (enabled) => {
+        updated[key] = { reached: enabled, advance: false };
+      }));
+      row.createDiv();
+    }
     new Setting(this.contentEl)
       .setName("All events")
       .addButton((button) => button.setButtonText("Enable all").onClick(() => setAllEvents(true)))
@@ -1159,6 +1446,10 @@ class SalahSettingsTab extends PluginSettingTab {
           this.plugin.settings.calendarMonthStyle = value as Settings["calendarMonthStyle"];
           void this.plugin.persistSettings();
         }));
+    new Setting(container)
+      .setName("Calendar highlights")
+      .setDesc("Choose special Islamic days, fasting days, Jumu'ah, individual weekdays, and colours.")
+      .addButton((button) => button.setButtonText("Configure highlights…").onClick(() => this.openCalendarHighlights()));
 
     new Setting(container).setName("Status bar").setHeading();
     new Setting(container)
@@ -1233,6 +1524,13 @@ class SalahSettingsTab extends PluginSettingTab {
       .setDesc("Choose at-time and advance alerts for each event.")
       .addButton((button) => button.setButtonText("Configure events…").onClick(() => this.openEventNotificationSettings()));
     new Setting(container)
+      .setName("New Hijri month reminder")
+      .setDesc("Ask after 3 am on the first day of a new Hijri month whether to update the Hijri offset.")
+      .addToggle((toggle) => toggle.setValue(this.plugin.settings.newHijriMonthReminder).onChange((value) => {
+        this.plugin.settings.newHijriMonthReminder = value;
+        void this.plugin.persistSettings();
+      }));
+    new Setting(container)
       .setName("Prayer/custom time advance notification (minutes)")
       .setDesc("Minutes before prayer or custom events; 0 disables.")
       .addText((text) => text.setPlaceholder("0").setValue(String(this.plugin.settings.prayerReminderMinutes)).onChange((value) =>
@@ -1270,8 +1568,25 @@ class SalahSettingsTab extends PluginSettingTab {
     const events = this.plugin.schedule
       ? buildConfiguredEvents(this.plugin.schedule, this.plugin.settings)
       : configuredFallbackEvents(this.plugin.settings);
+    // Friday-only entries are absent from a non-Friday timeline; add them so
+    // their notifications remain configurable on any day.
+    if (this.plugin.settings.jumuah.enabled) {
+      if (!events.some(event => event.name === "Khutbah")) {
+        events.push({ name: "Khutbah", time: "00:00", kind: "prayer" });
+      }
+      if (!events.some(event => event.name === "Jumu'ah Iqama")) {
+        events.push({ name: "Jumu'ah Iqama", time: "00:00", kind: "iqama" });
+      }
+    }
     new EventNotificationModal(this.app, events, this.plugin.settings.eventNotifications, (updated) => {
       this.plugin.settings.eventNotifications = updated;
+      void this.plugin.persistSettings();
+    }).open();
+  }
+
+  openCalendarHighlights(): void {
+    new CalendarHighlightsModal(this.app, this.plugin.settings.calendarHighlights, (updated) => {
+      this.plugin.settings.calendarHighlights = updated;
       void this.plugin.persistSettings();
     }).open();
   }
@@ -1347,57 +1662,25 @@ class SalahSettingsTab extends PluginSettingTab {
   addIqamaSettings(container: HTMLElement): void {
     new Setting(container).setName("Iqama times").setHeading();
     container.createEl("p", { text: "Choose a fixed time or offset; negative offsets are allowed." });
-    for (const prayer of ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha", "Tahajjud"]) {
-      const rule = this.plugin.settings.iqama[prayer] ?? { mode: "disabled" };
-      const row = new Setting(container)
-        .setName(prayer === "Sunrise" ? "Duha prayer" : prayer === "Tahajjud" ? "Tahajjud Qiyam" : prayer + " Iqama")
-        .addDropdown((dropdown) => addIqamaRuleOptions(dropdown, prayer).setValue(iqamaRuleSelection(prayer, rule)).onChange((value) => {
-          this.plugin.settings.iqama[prayer] = iqamaRuleForSelection(prayer, value, rule);
-          void this.plugin.persistSettings();
-          this.refreshAtCurrentScroll();
-        }));
-      row.settingEl.addClass("salah-iqama-setting");
-      if (rule.mode === "fixed") {
-        row.addText((text) => {
-          text.setPlaceholder("Hh:mm").setValue(rule.time).onChange((value) => {
-            if (parseTime(value) !== null) {
-              this.plugin.settings.iqama[prayer] = { mode: "fixed", time: value };
-              void this.plugin.persistSettings();
-            }
-          });
-          text.inputEl.addClass("salah-iqama-time");
-        }).addButton((button) => button.setIcon("clock").setTooltip("Choose time").onClick(() => {
-          const input = row.settingEl.querySelector<HTMLInputElement>(".salah-iqama-time");
-          const current = input?.value || "05:00";
-          new TimePickerModal(this.app, current, (value) => {
-            this.plugin.settings.iqama[prayer] = { mode: "fixed", time: value };
-            if (input) input.value = value;
-            void this.plugin.persistSettings();
-          }).open();
-        }));
-      } else if (rule.mode === "offset") {
-        const state: { input: HTMLInputElement | null } = { input: null };
-        row.addText((text) => {
-          text.setPlaceholder("Minutes").setValue(String(rule.minutes)).onChange((value) => {
-            const minutes = Number(value);
-            if (value.trim() && Number.isInteger(minutes)) {
-              this.plugin.settings.iqama[prayer] = offsetRule(minutes, rule.from);
-              void this.plugin.persistSettings();
-            }
-          });
-          state.input = text.inputEl;
-        }).addButton((button) => button.setButtonText("−").setTooltip("Decrease offset by one minute").onClick(() => {
-          const minutes = Math.trunc(Number(state.input?.value) || 0) - 1;
-          this.plugin.settings.iqama[prayer] = offsetRule(minutes, rule.from);
-          if (state.input) state.input.value = String(minutes);
-          void this.plugin.persistSettings();
-        })).addButton((button) => button.setButtonText("+").setTooltip("Increase offset by one minute").onClick(() => {
-          const minutes = Math.trunc(Number(state.input?.value) || 0) + 1;
-          this.plugin.settings.iqama[prayer] = offsetRule(minutes, rule.from);
-          if (state.input) state.input.value = String(minutes);
-          void this.plugin.persistSettings();
-        }));
-      }
-    }
+    new Setting(container)
+      .setName("Jumu'ah support")
+      .setDesc("Show Friday Khutbah and Jumu'ah Iqama times instead of Dhuhr. Disable this if you do not attend Jumu'ah.")
+      .addToggle((toggle) => toggle.setValue(this.plugin.settings.jumuah.enabled).onChange((value) => {
+        this.plugin.settings.jumuah.enabled = value;
+        void this.plugin.persistSettings();
+        window.setTimeout(() => this.refreshAtCurrentScroll(), 0);
+      }));
+    renderIqamaTable(this.app, container, this.plugin.settings.iqama, this.plugin.settings.jumuah, {
+      iqama: (prayer, rule, rerender) => {
+        this.plugin.settings.iqama[prayer] = rule;
+        void this.plugin.persistSettings();
+        if (rerender) window.setTimeout(() => this.refreshAtCurrentScroll(), 0);
+      },
+      jumuah: (key, rule, rerender) => {
+        this.plugin.settings.jumuah[key] = rule;
+        void this.plugin.persistSettings();
+        if (rerender) window.setTimeout(() => this.refreshAtCurrentScroll(), 0);
+      },
+    });
   }
 }

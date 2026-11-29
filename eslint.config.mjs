@@ -8,6 +8,7 @@ export default defineConfig([
       "main.js",
       "node_modules/**",
       ".test-build/**",
+      "sandbox-vault/**",
       "another-implementation.tsx",
       "*.patch",
       "check-test-build-copy.nu",
@@ -23,13 +24,50 @@ export default defineConfig([
     },
     rules: {
       // Passing `brands` replaces the plugin's default list, so the terms this
-      // plugin actually uses are listed here. Hijri, Iqama, Salah, and the
-      // prayer names are proper nouns and must keep their capitalization in UI
-      // text.
+      // plugin actually uses are listed here. Proper nouns and acronyms keep
+      // their capitalization in UI text.
       "obsidianmd/ui/sentence-case": [
         "warn",
         {
-          brands: ["Obsidian", "Hijri", "Iqama", "Salah", "Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha", "Tahajjud"],
+          brands: [
+            "Obsidian",
+            "Hijri",
+            "Iqama",
+            "Salah",
+            "Fajr",
+            "Sunrise",
+            "Dhuhr",
+            "Asr",
+            "Maghrib",
+            "Isha",
+            "Tahajjud",
+            "Jumu'ah",
+            "Khutbah",
+            "Islamic",
+            "Ramadan",
+            "Ashura",
+            "Tasu'a",
+            "Eid",
+            "Arafah",
+            "Tashreeq",
+            "Muharram",
+            "Safar",
+            "Rajab",
+            "Sha'ban",
+            "Shawwal",
+            "Dhu al-Qi'dah",
+            "Dhu al-Hijjah",
+            "Ayyam al-Bid",
+            "Friday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Saturday",
+            "Sunday",
+            "Mon",
+            "Thu",
+          ],
           enforceCamelCaseLower: true,
         },
       ],

@@ -13,7 +13,10 @@ Pure calculations are kept independent from Obsidian APIs so they can run under 
 - `src/time.ts` parses, formats, and compares local clock times.
 - `src/time-wheel.ts` defines the time-picker row geometry and exact scroll offsets.
 - `src/hijri-date.ts` handles rollover policy, location-local dates, and shifted Gregorian conversion dates.
-- `src/schedule-events.ts` combines prayer times, Iqama rules, and valid custom events.
+- `src/schedule-events.ts` combines prayer times, Iqama rules, Friday Jumu'ah entries, and valid custom events.
+- `src/jumuah.ts` resolves Khutbah/Jumu'ah Iqama rules and detects reference cycles.
+- `src/islamic-events.ts` defines special-day periods, computes highlights, and formats notices and colour presets.
+- `src/hijri-reminders.ts` implements the once-per-month reminder policy.
 - `src/calendar-data.ts` validates API date records, computes fasting/Jummah markers, and derives Islamic midnight and Last Third from Maghrib/Fajr.
 - `src/prayer-times.ts` and `src/calendar.ts` make HTTP requests through Obsidian's `requestUrl()` API.
 
@@ -25,15 +28,19 @@ The AlAdhan API supplies the prayer times and Hijri date. The plugin sends the c
 
 Sunset is not a separate prayer event in the schedule. Maghrib is the sunset prayer and is the only evening prayer/Iqama entry.
 
-Islamic midnight is calculated halfway from Maghrib to the next Fajr, and Last Third is calculated two-thirds of the way through the same night. Both are derived locally, appear in the daily schedule and calendar details, and have no Iqama rule. Iqama rules can be disabled, fixed, or offset; Tahajjud Qiyam can use either Last Third or Fajr as its base. The Iqama editor renders a single fixed-layout table, so every rule row shares the same label, dropdown, and value columns; per-row `Setting` controls used to start at different x positions because each dropdown sized itself to its selected option. The dropdown keeps a fixed width and the value cell reserves a fixed button slot, so the time field ends at the same x on every row.
+Islamic midnight is calculated halfway from Maghrib to the next Fajr, and Last Third is calculated two-thirds of the way through the same night. Both are derived locally, appear in the daily schedule and calendar details, and have no Iqama rule. Iqama rules can be disabled, fixed, or offset; Tahajjud Qiyam can use either Last Third or Fajr as its base. The Iqama editor and the settings tab share one renderer and the same fixed-layout table, so every rule row has identical label, dropdown, and value columns in both places; per-row `Setting` controls used to start at different x positions because each dropdown sized itself to its selected option. The dropdown keeps a fixed width and the value cell reserves a fixed button slot, so the time field ends at the same x on every row.
+
+Jumu'ah support adds Khutbah start and Jumu'ah Iqama rows below a separator after the Iqama rows. Both are hidden when Jumu'ah is disabled. On Fridays, an enabled Jumu'ah replaces the Dhuhr prayer and its Iqama in the schedule, the status-bar tooltip, and the calendar detail, and the two times can offset from Dhuhr or from each other. `resolveJumuahTimes()` resolves references with a visited set, so a mutual offset cycle yields a dash rather than infinite recursion.
 
 ## Calendar data flow
 
 The calendar has two navigation modes. Gregorian mode requests one Gregorian month; Hijri mode requests one Hijri month. The API response contains both dates for each day and determines whether the Hijri month has 29 or 30 days. `mapCalendarDates()` preserves the returned day count and rejects impossible date values. The UI adds leading weekday blanks only; it never invents a 30th Hijri date.
 
-The calendar cache is in memory, keyed by endpoint, month, coordinates, calculation method, and Hijri adjustment. It holds at most 24 month responses. The selected day shows Fajr, Sunrise, Dhuhr, Asr, Maghrib (sunset), Isha, Midnight, and Last Third. The current day gets the `salah-calendar-today` class plus `aria-current="date"`; its accent-tinted background, accent border, and brighter text keep it visible while fasting and Jummah markers remain independent.
+The calendar cache is in memory, keyed by endpoint, month, coordinates, calculation method, and Hijri adjustment. It holds at most 24 month responses. The navigation is right-aligned as `[previous] [month dropdown] [next]`; the dropdown offers 12 months either way and re-centres on the displayed month after each jump, with a fixed width so month-name changes do not shift the arrows. The selected day shows Fajr, Sunrise, Dhuhr, Asr, Maghrib (sunset), Isha, Midnight, and Last Third; on Friday, Jumu'ah replaces the Dhuhr line when enabled. The current day gets the `salah-calendar-today` class plus `aria-current="date"`; its accent-tinted background, accent border, and brighter text keep it visible while highlight markers remain independent.
 
-Fasting and Jummah markers are independent. A day can show both a monthly-fast marker and a weekly-fast marker. Monday and Thursday use one marker style; Friday uses a separate style.
+Calendar labels use civil midnight exclusively, even when the daily schedule rolls over after Maghrib. `loadMonth()` applies only `hijriOffset`; it must not import the schedule's Maghrib rollover, or today's label advances one day after sunset. When sunset rollover is configured, the modal deliberately does not seed its Hijri month from the daily schedule, because that date is already rolled over; it resolves the midnight-based month from the calendar data instead.
+
+`highlightsForDay()` combines independent sources: special-day definitions, Jumu'ah, Monday/Thursday fasting, Ayyam al-Bid, and optional individual weekdays. Special definitions are data ranges (for example Ramadan 1–30 and the last ten nights 20–30), so the same table drives highlighting, the legend, and notifications. The strongest priority supplies the main tint; lower-priority highlights still appear as coloured dots, and Ramadan 30 uses a split tint for the last-ten-nights and potential-Eid colours. The legend lists the enabled categories and the special events present in the displayed month. A permanent disclaimer explains that future Hijri dates are estimates and that the offset may need adjusting.
 
 ## Cross-platform behavior
 
@@ -45,7 +52,9 @@ The manifest sets `isDesktopOnly` to `false`. Runtime code avoids Node.js and El
 
 The status bar is rendered from the user template. Only the countdown span receives a dynamic CSS custom property for its configurable color. Countdown updates align to the next minute boundary; the slower schedule refresh uses the configured interval. Both timer handles are cleared when the plugin unloads.
 
-Notification keys include the date, event kind, name, time, and reached/advance state. Saved keys prevent duplicate notices during refreshes. The key history is capped to the most recent 200 records.
+Notification keys include the date, event kind, name, time, and reached/advance state. Calendar-event keys use `calendar|<id>` preferences and a daily deduplication key; period events such as Ramadan, the last ten nights, the first ten days of Dhu al-Hijjah, and Tashreeq notify on their first day only, while single-day events notify on their day. Saved keys prevent duplicate notices during refreshes and reloads. The key history is capped to the most recent 200 records.
+
+The new-Hijri-month reminder is checked on every minute tick but only returns a key on day 1 at or after 03:00. The month key (`YYYY-MM`) is written before the notice opens, so closing or reloading cannot show it twice. The notice offers acknowledgement, an update-now path into the existing offset modal, and a permanent opt-out that can be reversed from settings.
 
 Right-clicking the status bar opens a menu whose items call `commands.executeCommandById("<plugin-id>:<command-id>")` through `SalahPlugin.executeCommand()`. The menu offers **Update Iqama times**, **Set Hijri offset**, **View calendar**, and **Display prayer times**. The menu deliberately does not call modal methods directly, so keyboard shortcuts, the command palette, and the context menu all use the same command path. Obsidian's `onClickEvent()` helper binds both `"click"` and `"auxclick"`; the status-bar handler must ignore non-primary buttons, otherwise a right click opens the schedule modal first and the `"contextmenu"` event lands on the modal backdrop instead of the status bar.
 
@@ -53,7 +62,7 @@ The prayer-times modal reuses the same command executor for its **Update Iqama t
 
 ## Schedule modal layout
 
-The prayer-times modal renders one `<table class="salah-schedule-table">` rather than one grid per row. Each row has four cells: prayer name (`<th scope="row">`), colon, prayer time, and Iqama time. The prayer-time cell is right-aligned, so `4:59 am` and `12:00 pm` end at the same x position and the Iqama brackets line up. Per-row grids could not do this: each row sized its own columns independently, so variable-length clock strings shifted the brackets. Custom daily times span the prayer-time and Iqama columns with `colspan="2"`. Midnight is a normal schedule row with `[—]` in the Iqama column because it has no Iqama.
+The prayer-times modal renders one `<table class="salah-schedule-table">` rather than one grid per row. Each row has four cells: prayer name (`<th scope="row">`), colon, prayer time, and Iqama time. The prayer-time cell is right-aligned, so `4:59 am` and `12:00 pm` end at the same x position and the Iqama brackets line up. Per-row grids could not do this: each row sized its own columns independently, so variable-length clock strings shifted the brackets. Custom daily times span the prayer-time and Iqama columns with `colspan="2"`. Midnight is a normal schedule row with `[—]` in the Iqama column because it has no Iqama. On Friday, when Jumu'ah is enabled, the Dhuhr row becomes a highlighted **Friday** row whose main time is the Khutbah start and whose bracket is the Jumu'ah Iqama; the same replacement is used in the status-bar tooltip and the calendar detail.
 
 ## Time picker alignment
 
@@ -63,7 +72,7 @@ The modal does not centre rows by measuring `getBoundingClientRect()`: layout ti
 
 ## Tests and builds
 
-Run `npm test` for the pure unit tests. The suite covers time parsing and wraparound, countdown rounding, next-event selection, time-picker row geometry, Hijri rollover selection, 29/30-day month lengths, a 29-to-1 boundary, invalid dates, weekly/monthly fasting markers, midnight and Last Third calculations, IP-location payload parsing, and Iqama/custom event construction.
+Run `npm test` for the pure unit tests. The suite covers time parsing and wraparound, countdown rounding, next-event selection, time-picker row geometry, Hijri rollover selection, 29/30-day month lengths, a 29-to-1 boundary, invalid dates, weekly/monthly fasting markers, Islamic special-day highlights and notification timing, Jumu'ah fixed/offset/reference-cycle resolution, Friday schedule replacement, new-month reminder policy, midnight and Last Third calculations, IP-location payload parsing, and Iqama/custom event construction.
 
 Run `npm run build` before release. This first runs `tsc --noEmit`, then creates the Obsidian `main.js` bundle. `main.js` is ignored by Git; the release workflow builds it from source.
 

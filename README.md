@@ -20,17 +20,20 @@ An Obsidian plugin built for daily prayer times, Iqama, Hijri dates, calendar, a
 
 - Show the next prayer, Iqama, or custom event and its live countdown in the status bar.
 - Right-click the status bar countdown for quick actions: update Iqama times, set the Hijri offset, view the calendar, or display today's prayer times.
-- Open a prayer schedule with prayer and Iqama times, the calculated Islamic midnight and Last Third, Hijri date, and location. The schedule aligns its time columns in a table and includes buttons for **Update Iqama times**, **Set Hijri offset**, and **View calendar**.
-- Browse a calendar by Hijri month or Gregorian month, with highlighted days for Fasting and Jummah and a brighter current day. Select a day to see its prayer times, midnight, and Last Third.
-- Configure prayer calculations, Hijri offset and rollover, Iqama rules, custom daily times, countdown colors, and notifications.
-- Search for a location or use approximate IP location detection.
+- Open a prayer schedule with prayer and Iqama times, the calculated Islamic midnight and Last Third, Hijri date, and location. On Friday, Dhuhr is replaced by **Friday** with the Khutbah start and Jumu'ah Iqama times. The schedule aligns its time columns in a table and includes buttons for **Update Iqama times**, **Set Hijri offset**, and **View calendar**.
+- Browse a calendar by Hijri month or Gregorian month, with independent highlights for special Islamic days, Jumu'ah, weekly and monthly fasting, and any chosen weekdays. Each highlight has its own colour. Select a day to see its prayer times, midnight, and Last Third.
+- Jump up to 12 months in either direction from the calendar dropdown, and see the current month's special events in the legend.
+- Get a once-per-day notice for enabled Islamic calendar events, plus a once-per-month reminder to check the Hijri offset against the local moon sighting.
+- Configure prayer calculations, Hijri offset and rollover, Iqama and Jumu'ah rules, calendar highlights, custom daily times, countdown colors, and notifications.
+- Search for a location or use approximate IP location detection from a command, the settings tab, or first launch.
 
 ## Commands
 
 - **Set manual location**: search for and select a location.
+- **Detect current location by IP**: approximate the current location from the network and save it.
 - **Refresh all prayer and Hijri times now**: fetch a new schedule immediately.
 - **Set Hijri offset**: add or subtract days from the calculated Hijri date.
-- **Update Iqama times**: edit all Iqama rules in one modal.
+- **Update Iqama times**: edit all Iqama rules, Jumu'ah support, Khutbah, and Jumu'ah Iqama in one modal.
 - **Display prayer times**: open today's schedule.
 - **Open prayer calendar**: browse Hijri- or Gregorian-month calendar views and view a selected day's prayer times.
 - **Toggle status bar visibility**: show or hide the status bar item.
@@ -61,28 +64,44 @@ Available tokens:
 
 ## Notifications and reminders
 
-An Obsidian notice can appear when a prayer, enabled Iqama, or custom event is reached. Notices stay visible for 10 seconds. Optional sound is generated locally. Set separate advance reminders for prayer/custom events and Iqama; each event's reached-time and advance notices can be enabled or disabled individually.
+An Obsidian notice can appear when a prayer, enabled Iqama, or custom event is reached. Notices stay visible for 10 seconds. Optional sound is generated locally. Set separate advance reminders for prayer/custom events and Iqama; each event's reached-time and advance notices can be enabled or disabled individually. Islamic calendar events (Ashura, Ramadan, the last 10 nights, Eid, Arafah, Dhu al-Hijjah, Tashreeq, and holy-month starts) also have independent notification toggles and are enabled by default.
+
+The new Hijri month reminder appears after 3 am on the first day of a Hijri month, at most once per month. It offers **Yes** (acknowledge), **No, update now** (open the Hijri offset editor), and **Don't remind me** (turn future reminders off; the setting can be re-enabled later).
 
 Custom daily times and fixed Iqama entries accept 24-hour `HH:mm` values or the adjacent time picker. The picker supports 12- and 24-hour display and always rests on one of five aligned rows (two above, the selected row, two below); the selected hour/minute is centred exactly, including after trackpad, touch, wheel, or keyboard input.
 
+## Calendar highlights
+
+Open **Calendar highlights** in settings to control each category, weekday, and colour; presets provide Catppuccin, Dracula, and Nord starting palettes. Categories are independent:
+
+- Special Islamic days: Tasu'a (9 Muharram), Ashura (10 Muharram), the month of Ramadan, the last 10 nights (20–30 Ramadan), potential Eid on 30 Ramadan, Eid al-Fitr (1 Shawwal), the first day of the four holy months, the first 10 days of Dhu al-Hijjah, Arafah (9 Dhu al-Hijjah), Eid al-Adha (10 Dhu al-Hijjah), and the days of Tashreeq (11–13 Dhu al-Hijjah).
+- Jumu'ah on Fridays.
+- Weekly fasting on Mondays and Thursdays.
+- Monthly fasting on 13–15 (Ayyam al-Bid).
+- Any individual weekdays, each with its own colour.
+
+Ashura, Arafah, and Eid use a stronger tint than the optional and period highlights. On 30 Ramadan the cell splits between the last-10-nights colour and the potential-Eid colour. The legend lists the static categories and every special event in the displayed month. A disclaimer notes that future Hijri dates are estimates and may need an offset adjustment.
+
 ## Prayer and Hijri calculations
 
-Prayer times and calendar dates are provided by the [AlAdhan API](https://aladhan.com/prayer-times-api), using the selected calculation method and saved coordinates. Islamic midnight is calculated as the midpoint between Maghrib and the next Fajr; Last Third is two-thirds of the way through the same night. Both are derived locally and have no Iqama. Hijri rollover compares Maghrib with the saved location's local clock and requests the corresponding location-local Gregorian date, so it remains correct when the device timezone differs from the prayer location. For offsets and post-Maghrib rollover, the plugin requests the service conversion for the shifted Gregorian day, preserving its actual Hijri month lengths. The calendar displays the service's Hijri dates with the configured day offset. Hijri rollover in the daily schedule can occur after Maghrib or at midnight.
+Prayer times and calendar dates are provided by the [AlAdhan API](https://aladhan.com/prayer-times-api), using the selected calculation method and saved coordinates. Islamic midnight is calculated as the midpoint between Maghrib and the next Fajr; Last Third is two-thirds of the way through the same night. Both are derived locally and have no Iqama. Hijri rollover compares Maghrib with the saved location's local clock and requests the corresponding location-local Gregorian date, so it remains correct when the device timezone differs from the prayer location. For offsets and post-Maghrib rollover, the plugin requests the service conversion for the shifted Gregorian day, preserving its actual Hijri month lengths. The calendar always uses civil midnight for its labels, even when the daily schedule rolls over after Maghrib. Future Hijri dates are estimates and may differ from local moon sightings; adjust the Hijri offset to match your local authority.
 
 Sunset is represented by Maghrib in the prayer schedule; there is no separate Sunset Iqama because Maghrib is the sunset prayer.
+
+On Friday, the schedule replaces Dhuhr with a **Friday** row showing the Khutbah start time and the Jumu'ah Iqama in brackets. Enable or disable Jumu'ah support in the Iqama settings; it is only shown on Fridays. Both times can be fixed or offset from Dhuhr, and either can be offset from the other. A reference cycle resolves to a dash instead of looping.
 
 ## Development checks
 
 Run **npm test** to execute the unit test suite. Run **npm run build** to type-check the full TypeScript project and create the main.js bundle. Run **npm run lint:obsidian** to check the source against the official Obsidian plugin guidelines; the repository currently reports zero errors and zero warnings.
 
-The tests cover clock math, rollover and location timezones, Gregorian date shifting, calendar month lengths and boundaries, fasting markers, Iqama rules, custom times, midnight and Last Third calculations, IP-location payload parsing, time-picker row geometry, and coordinates.
+The tests cover clock math, rollover and location timezones, Gregorian date shifting, calendar month lengths and boundaries, fasting markers, Islamic highlights, Jumu'ah resolution and reference cycles, new-month reminder policy, Iqama rules, custom times, midnight and Last Third calculations, IP-location payload parsing, time-picker row geometry, and coordinates.
 
 ## Data and privacy
 
 Settings, coordinates, and notification deduplication history are stored in Obsidian plugin data. The plugin sends requests to:
 
 - `api.aladhan.com` for prayer times and calendar data.
-- `ipwho.is` and `ipapi.co` for approximate IP-based location detection when no location is saved.
+- `ipwho.is` and `ipapi.co` for approximate IP-based location detection when no location is saved or when you run **Detect current location by IP**.
 - `geocoding-api.open-meteo.com` for location search when the user searches for a place.
 
 The plugin does not use client-side telemetry. Requests include location coordinates when fetching schedules or calendar data.
@@ -102,10 +121,14 @@ This plugin is distributed under the MIT License. See [LICENSE](LICENSE).
 ## Source modules
 
 - `main.ts`: Obsidian lifecycle, commands, notifications, status bar, settings, and schedule modal.
-- `src/calendar.ts`: Hijri/Gregorian calendar, API loading, and selected-day prayer times.
-- `src/calendar-data.ts`: validated calendar records and fasting/Jummah markers.
+- `src/calendar.ts`: Hijri/Gregorian calendar, API loading, month jumping, highlights, and selected-day prayer times.
+- `src/calendar-data.ts`: validated calendar records, fasting/Jummah markers, and Islamic midnight/Last Third.
+- `src/calendar-highlights-modal.ts`: category, weekday, preset, and colour controls.
+- `src/islamic-events.ts`: special-day definitions, highlight computation, notices, and colour presets.
+- `src/jumuah.ts`: Khutbah/Jumu'ah time resolution, including reference-cycle handling.
+- `src/hijri-reminders.ts`: new-month reminder policy.
 - `src/hijri-date.ts`: Hijri rollover policy and location-local clock/date helpers.
-- `src/schedule-events.ts`: Iqama and custom event construction.
+- `src/schedule-events.ts`: Iqama, Jumu'ah, and custom event construction.
 - `src/location.ts` and `src/location-picker.ts`: IP location fallback and place search.
 - `src/coordinates.ts`: shared WGS84 coordinate validation and IP-location payload parsing.
 - `src/prayer-times.ts`: prayer API loading, date adjustment, and midnight/Last Third calculation.

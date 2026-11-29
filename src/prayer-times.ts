@@ -3,8 +3,7 @@ import type { Settings, Schedule } from "./types";
 import { formatTime, parseTime } from "./time";
 import { calculateLastThird, calculateMidnight } from "./calendar-data";
 import { dateAtLocation, hijriAdjustmentForNow, minutesAtLocation, shiftGregorianDate } from "./hijri-date";
-
-const HIJRI_MONTHS = ["Muharram", "Safar", "Rabi al-Awwal", "Rabi al-Thani", "Jumada al-Awwal", "Jumada al-Thani", "Rajab", "Sha'ban", "Ramadan", "Shawwal", "Dhu al-Qi'dah", "Dhu al-Hijjah"];
+import { HIJRI_MONTH_NAMES } from "./islamic-events";
 
 type PrayerResponse = {
   code: number;
@@ -90,13 +89,16 @@ export async function loadSchedule(settings: Settings, now = new Date()): Promis
   const day = Number(hijri.day);
   const month = hijri.month.number;
   const year = Number(hijri.year);
+  const [localDay, localMonth, localYear] = locationDate.split("-").map(Number);
+  const weekday = new Date(localYear, localMonth - 1, localDay).getDay();
   return {
     prayers: Object.entries(prayers).map(([name, time]) => ({ name, time })),
-    hijriDate: `${day} ${HIJRI_MONTHS[month - 1]} ${year} AH`,
+    hijriDate: `${day} ${HIJRI_MONTH_NAMES[month - 1]} ${year} AH`,
     hijriNumeric: `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`,
     hijriMonth: String(month).padStart(2, "0"),
     maghrib: adjustedTime("Maghrib"),
     locationName: settings.locationName,
+    weekday,
   };
 }
 

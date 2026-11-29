@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Added a **Detect current location by IP** command.
+- Converted the settings-page Iqama section to the same fixed-layout table used by **Update Iqama times**, including the Jumu'ah separator and rows.
+- Fixed the calendar's Hijri labels to use civil midnight only; the daily schedule's sunset rollover no longer shifts the calendar by a day after Maghrib.
+- Added Friday Jumu'ah support with independent Khutbah and Jumu'ah Iqama rules, a Friday schedule row, and calendar-detail parity. Jumu'ah can be disabled for users who do not attend.
+- Added calendar highlights for special Islamic days and periods, Jumu'ah, Monday/Thursday fasting, Ayyam al-Bid, and individual weekdays, each with its own toggle and colour plus Catppuccin, Dracula, and Nord presets.
+- Added a current-month event legend, 12-month jump dropdown, and Hijri accuracy disclaimer to the calendar.
+- Added once-per-day calendar-event notices and a once-per-month new-Hijri-month reminder with acknowledge, update-now, and opt-out actions.
+
 ## 1.0.8
 
 - Added a README gallery with screenshots of the calendar, commands, notifications, Iqama support, status bar customization, and countdown.

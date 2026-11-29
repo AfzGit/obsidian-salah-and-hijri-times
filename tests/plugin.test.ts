@@ -4,9 +4,18 @@ import { countdown, formatTime, nextEvent, parseTime } from "../src/time";
 import { dateAtLocation, hijriAdjustmentForNow, minutesAtLocation, shiftGregorianDate } from "../src/hijri-date";
 import { calculateLastThird, calculateMidnight, fastingMarkers, mapCalendarDates, parseCalendarDate, type CalendarApiDate } from "../src/calendar-data";
 import { buildConfiguredEvents } from "../src/schedule-events";
+import { jumuahRuleForSelection, resolveJumuahTimes } from "../src/jumuah";
+import {
+  HIJRI_MONTH_NAMES,
+  highlightsForDay,
+  shouldNotifySpecialDay,
+  specialDayNotice,
+  specialDaysForDay,
+} from "../src/islamic-events";
+import { shouldShowHijriMonthReminder } from "../src/hijri-reminders";
 import { parseIpLocation, validCoordinates } from "../src/coordinates";
 import { TIME_WHEEL_ROW_HEIGHT, TIME_WHEEL_SPACER_ROWS, TIME_WHEEL_VISIBLE_ROWS, clampTimeWheelIndex, timeWheelIndexFromScroll, timeWheelScrollTop } from "../src/time-wheel";
-import type { Schedule, Settings } from "../src/types";
+import type { CalendarHighlightSettings, JumuahSettings, Schedule, Settings } from "../src/types";
 
 describe("clock and countdown math", () => {
   it("validates 24-hour times", () => {
@@ -135,7 +144,7 @@ describe("calendar data and fasting markers", () => {
 describe("configured prayer events", () => {
   const schedule: Schedule = {
     prayers: [{ name: "Fajr", time: "05:00" }, { name: "Sunrise", time: "06:00" }, { name: "Dhuhr", time: "12:00" }, { name: "Asr", time: "15:00" }, { name: "Maghrib", time: "18:00" }, { name: "Isha", time: "20:00" }, { name: "Midnight", time: "23:30" }, { name: "Tahajjud", time: "02:00" }],
-    hijriDate: "1 Ramadan 1447 AH", hijriNumeric: "01/09/1447", hijriMonth: "09", maghrib: "18:00", locationName: "Test",
+    hijriDate: "1 Ramadan 1447 AH", hijriNumeric: "01/09/1447", hijriMonth: "09", maghrib: "18:00", locationName: "Test", weekday: 1,
   };
   const settings: Settings = {
     coordinates: null, locationName: "Test", calculationMethod: 1, hijriOffset: 0, hijriRollover: "maghrib", calendarMonthStyle: "hijri", refreshMinutes: 30,
@@ -149,6 +158,15 @@ describe("configured prayer events", () => {
       Sunset: { mode: "offset", minutes: 5 }, Tahajjud: { mode: "offset", minutes: -5, from: "Fajr" },
       Isha: { mode: "fixed", time: "20:30" },
     },
+    jumuah: {
+      enabled: true,
+      khutbah: { mode: "offset", minutes: 0, from: "Dhuhr" },
+      iqama: { mode: "offset", minutes: 30, from: "Khutbah" },
+    },
+    calendarHighlights: {
+      special: true, specialEvents: {}, jummah: true, weekly: true, monthly: true, weekdays: {}, colors: {},
+    },
+    newHijriMonthReminder: true, lastHijriMonthReminderKey: "",
     customTimes: [{ name: " Evening ", time: "00:00" }, { name: "Bad", time: "24:00" }],
     prayerTimeOffsets: { Fajr: 0, Dhuhr: 0, Asr: 0, Maghrib: 0, Isha: 0, },
   };
@@ -198,5 +216,173 @@ describe("coordinate validation", () => {
     assert.equal(validCoordinates({ latitude: Number.NaN, longitude: 0 }), false);
     assert.equal(validCoordinates({ latitude: 91, longitude: 0 }), false);
     assert.equal(validCoordinates({ latitude: 0, longitude: -181 }), false);
+  });
+});
+
+describe("Jumu'ah times", () => {
+  const prayers = [{ name: "Dhuhr", time: "12:15" }];
+  const jumuah = (overrides: Partial<JumuahSettings> = {}): JumuahSettings => ({
+    enabled: true,
+    khutbah: { mode: "offset", minutes: 0, from: "Dhuhr" },
+    iqama: { mode: "offset", minutes: 30, from: "Khutbah" },
+    ...overrides,
+  });
+
+  it("resolves fixed and Dhuhr-relative times", () => {
+    assert.deepEqual(resolveJumuahTimes(jumuah({
+      khutbah: { mode: "fixed", time: "13:00" },
+      iqama: { mode: "fixed", time: "13:30" },
+    }), prayers), { khutbah: "13:00", iqama: "13:30" });
+    assert.deepEqual(resolveJumuahTimes(jumuah({
+      khutbah: { mode: "offset", minutes: 15, from: "Dhuhr" },
+      iqama: { mode: "offset", minutes: 60, from: "Khutbah" },
+    }), prayers), { khutbah: "12:30", iqama: "13:30" });
+  });
+
+  it("allows each time to be offset from the other in either direction", () => {
+    assert.deepEqual(resolveJumuahTimes(jumuah({
+      khutbah: { mode: "offset", minutes: -15, from: "Jumuah" },
+      iqama: { mode: "offset", minutes: 45, from: "Dhuhr" },
+    }), prayers), { khutbah: "12:45", iqama: "13:00" });
+  });
+
+  it("returns nulls for disabled settings, invalid times, and reference cycles", () => {
+    assert.deepEqual(resolveJumuahTimes(jumuah({ enabled: false }), prayers), { khutbah: null, iqama: null });
+    assert.deepEqual(resolveJumuahTimes(jumuah({ khutbah: { mode: "fixed", time: "25:00" } }), prayers), { khutbah: null, iqama: null });
+    assert.deepEqual(resolveJumuahTimes(jumuah({
+      khutbah: { mode: "offset", minutes: 5, from: "Jumuah" },
+      iqama: { mode: "offset", minutes: 5, from: "Khutbah" },
+    }), prayers), { khutbah: null, iqama: null });
+    assert.deepEqual(resolveJumuahTimes(jumuah({
+      khutbah: { mode: "disabled" },
+      iqama: { mode: "offset", minutes: 5, from: "Khutbah" },
+    }), prayers), { khutbah: null, iqama: null });
+  });
+
+  it("converts dropdown selections without losing the minute offset", () => {
+    assert.deepEqual(
+      jumuahRuleForSelection("offset-jumuah", { mode: "offset", minutes: 10, from: "Dhuhr" }, "Dhuhr"),
+      { mode: "offset", minutes: 10, from: "Jumuah" },
+    );
+    assert.deepEqual(jumuahRuleForSelection("fixed", { mode: "fixed", time: "13:05" }, "Dhuhr"), { mode: "fixed", time: "13:05" });
+    assert.deepEqual(jumuahRuleForSelection("disabled", { mode: "offset", minutes: 10, from: "Dhuhr" }, "Dhuhr"), { mode: "disabled" });
+  });
+});
+
+describe("Friday schedule events", () => {
+  const prayers = [{ name: "Fajr", time: "05:00" }, { name: "Sunrise", time: "06:00" }, { name: "Dhuhr", time: "12:00" }, { name: "Asr", time: "15:00" }, { name: "Maghrib", time: "18:00" }, { name: "Isha", time: "20:00" }];
+  const schedule: Schedule = {
+    prayers, hijriDate: "1 Ramadan 1447 AH", hijriNumeric: "01/09/1447", hijriMonth: "09", maghrib: "18:00", locationName: "Test", weekday: 5,
+  };
+  const base = {
+    coordinates: null, locationName: "Test", calculationMethod: 1, hijriOffset: 0, hijriRollover: "maghrib" as const, calendarMonthStyle: "hijri" as const, refreshMinutes: 30,
+    statusTemplate: "{next}", use24HourTime: false, statusBarVisible: true, notificationsEnabled: true,
+    eventNotifications: {}, notificationSound: false, notificationVolume: 0, notifiedTimeKeys: [],
+    prayerReminderMinutes: 0, iqamaReminderMinutes: 0, countdownRedMinutes: 5, countdownNormalMinutes: 20,
+    countdownRedColor: "#ff0000", countdownOrangeColor: "#ffa500", countdownNormalColor: "#ffffff", countdownNormalUsesTheme: true,
+    iqama: { Dhuhr: { mode: "fixed" as const, time: "13:10" } },
+    jumuah: { enabled: true, khutbah: { mode: "offset" as const, minutes: 0, from: "Dhuhr" as const }, iqama: { mode: "offset" as const, minutes: 30, from: "Khutbah" as const } },
+    calendarHighlights: { special: true, specialEvents: {}, jummah: true, weekly: true, monthly: true, weekdays: {}, colors: {} },
+    newHijriMonthReminder: true, lastHijriMonthReminderKey: "",
+    customTimes: [], prayerTimeOffsets: {},
+  } satisfies Settings;
+
+  it("replaces Dhuhr and its Iqama with Khutbah and Jumu'ah Iqama on Friday", () => {
+    const events = buildConfiguredEvents(schedule, base);
+    assert.ok(events.some(event => event.name === "Khutbah" && event.time === "12:00"));
+    assert.ok(events.some(event => event.name === "Jumu'ah Iqama" && event.time === "12:30"));
+    assert.equal(events.some(event => event.name === "Dhuhr"), false);
+    assert.equal(events.some(event => event.name === "Dhuhr Iqama"), false);
+  });
+
+  it("keeps the normal Dhuhr rows on other days and when Jumu'ah is disabled", () => {
+    const monday = buildConfiguredEvents({ ...schedule, weekday: 1 }, base);
+    assert.ok(monday.some(event => event.name === "Dhuhr"));
+    assert.ok(monday.some(event => event.name === "Dhuhr Iqama"));
+    assert.equal(monday.some(event => event.name === "Khutbah"), false);
+    const disabled = buildConfiguredEvents(schedule, { ...base, jumuah: { ...base.jumuah, enabled: false } });
+    assert.ok(disabled.some(event => event.name === "Dhuhr"));
+    assert.equal(disabled.some(event => event.name === "Jumu'ah Iqama"), false);
+  });
+});
+
+describe("Islamic calendar highlights", () => {
+  const base: CalendarHighlightSettings = {
+    special: true, specialEvents: {}, jummah: true, weekly: true, monthly: true, weekdays: {}, colors: {},
+  };
+  const ids = (day: { hijriDay: number; hijriMonth: number; weekday: number }, settings = base): string[] =>
+    highlightsForDay(day, settings).map(highlight => highlight.id);
+
+  it("marks Tasu'a, Ashura, Eid, Arafah, and Tashreeq with the requested relative strength", () => {
+    assert.deepEqual(ids({ hijriDay: 9, hijriMonth: 1, weekday: 3 }), ["tasu-a"]);
+    assert.deepEqual(ids({ hijriDay: 10, hijriMonth: 1, weekday: 2 }), ["ashura"]);
+    assert.deepEqual(ids({ hijriDay: 1, hijriMonth: 10, weekday: 5 }).sort(), ["eid-fitr", "jummah"].sort());
+    const ashura = highlightsForDay({ hijriDay: 10, hijriMonth: 1, weekday: 3 }, base)[0];
+    const tasua = highlightsForDay({ hijriDay: 9, hijriMonth: 1, weekday: 3 }, base)[0];
+    assert.ok(ashura.priority > tasua.priority);
+    const arafah = highlightsForDay({ hijriDay: 9, hijriMonth: 12, weekday: 3 }, base).find(item => item.id === "arafah");
+    const eidAdha = highlightsForDay({ hijriDay: 10, hijriMonth: 12, weekday: 3 }, base).find(item => item.id === "eid-adha");
+    assert.ok(arafah && eidAdha && eidAdha.priority > arafah.priority);
+    assert.ok(ids({ hijriDay: 11, hijriMonth: 12, weekday: 3 }).includes("tashreeq"));
+  });
+
+  it("marks Ramadan, the last ten nights, and the potential Eid on Ramadan 30", () => {
+    assert.ok(ids({ hijriDay: 2, hijriMonth: 9, weekday: 2 }).includes("ramadan"));
+    assert.ok(ids({ hijriDay: 20, hijriMonth: 9, weekday: 2 }).includes("last-ten"));
+    const lastDay = ids({ hijriDay: 30, hijriMonth: 9, weekday: 2 });
+    assert.ok(lastDay.includes("ramadan"));
+    assert.ok(lastDay.includes("last-ten"));
+    assert.ok(lastDay.includes("eid-fitr-potential"));
+  });
+
+  it("marks holy-month starts and the first ten days of Dhu al-Hijjah", () => {
+    assert.ok(ids({ hijriDay: 1, hijriMonth: 11, weekday: 1 }).includes("holy-month"));
+    assert.ok(ids({ hijriDay: 1, hijriMonth: 7, weekday: 1 }).includes("holy-month"));
+    assert.ok(ids({ hijriDay: 1, hijriMonth: 12, weekday: 1 }).includes("dhul-hijjah"));
+  });
+
+  it("honours category, individual-event, weekday, and colour settings", () => {
+    assert.deepEqual(ids({ hijriDay: 10, hijriMonth: 1, weekday: 3 }, { ...base, special: false }), []);
+    assert.equal(ids({ hijriDay: 10, hijriMonth: 1, weekday: 3 }, { ...base, specialEvents: { ashura: false } }).includes("ashura"), false);
+    assert.deepEqual(ids({ hijriDay: 14, hijriMonth: 5, weekday: 3 }).sort(), ["monthly"].sort());
+    assert.deepEqual(ids({ hijriDay: 14, hijriMonth: 5, weekday: 1 }).sort(), ["monthly", "weekly"].sort());
+    assert.deepEqual(ids({ hijriDay: 2, hijriMonth: 5, weekday: 3 }, { ...base, weekdays: { "3": true } }), ["weekday-3"]);
+    const custom = highlightsForDay({ hijriDay: 10, hijriMonth: 1, weekday: 3 }, { ...base, colors: { ashura: "#123456" } });
+    assert.equal(custom.find(item => item.id === "ashura")?.color, "#123456");
+  });
+
+  it("notifies on period starts only, plus each single-day event", () => {
+    const ramadan = specialDaysForDay(1, 9).find(day => day.id === "ramadan")!;
+    assert.equal(shouldNotifySpecialDay(ramadan, 1), true);
+    assert.equal(shouldNotifySpecialDay(ramadan, 2), false);
+    const lastTen = specialDaysForDay(20, 9).find(day => day.id === "last-ten")!;
+    assert.equal(shouldNotifySpecialDay(lastTen, 20), true);
+    assert.equal(shouldNotifySpecialDay(lastTen, 21), false);
+    const eid = specialDaysForDay(1, 10).find(day => day.id === "eid-fitr")!;
+    assert.equal(
+      specialDayNotice(eid, 1, HIJRI_MONTH_NAMES[9]),
+      "Today is Eid al-Fitr (1 Shawwal).",
+    );
+    const potential = specialDaysForDay(30, 9).find(day => day.id === "eid-fitr-potential")!;
+    assert.equal(
+      specialDayNotice(potential, 30, HIJRI_MONTH_NAMES[8]),
+      "Today may be Eid al-Fitr (30 Ramadan).",
+    );
+  });
+});
+
+describe("new Hijri month reminder", () => {
+  it("appears on day one after 03:00, once per month", () => {
+    assert.equal(shouldShowHijriMonthReminder("01/04/1448", 2, true, ""), null);
+    assert.equal(shouldShowHijriMonthReminder("01/04/1448", 3, true, ""), "1448-04");
+    assert.equal(shouldShowHijriMonthReminder("02/04/1448", 8, true, ""), null);
+    assert.equal(shouldShowHijriMonthReminder("01/04/1448", 8, true, "1448-04"), null);
+    assert.equal(shouldShowHijriMonthReminder("01/05/1448", 8, true, "1448-04"), "1448-05");
+  });
+
+  it("does not appear when disabled or given an invalid date", () => {
+    assert.equal(shouldShowHijriMonthReminder("01/04/1448", 8, false, ""), null);
+    assert.equal(shouldShowHijriMonthReminder("unknown", 8, true, ""), null);
+    assert.equal(shouldShowHijriMonthReminder("01/13/1448", 8, true, ""), null);
   });
 });
