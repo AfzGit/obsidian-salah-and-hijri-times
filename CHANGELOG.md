@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Added Lucide SVG icons across commands, settings tabs, modal headings, action buttons, calendar navigation, and location results.
 - Reorganized plugin settings into a top-aligned wrapping flex tab bar with a divider below it, and preserve the active tab and scroll position when a setting changes.
