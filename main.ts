@@ -357,7 +357,12 @@ export default class SalahPlugin extends Plugin {
     this.addCommand({
       id: "open-prayer-calendar",
       name: "Open prayer calendar",
-      callback: () => new PrayerCalendarModal(this.app, this.settings, this.schedule?.hijriNumeric).open(),
+      callback: () => new PrayerCalendarModal(
+        this.app,
+        this.settings,
+        this.schedule?.hijriNumeric,
+        () => void this.persistSettings(),
+      ).open(),
     });
     this.addCommand({
       id: "toggle-status-bar-visibility",

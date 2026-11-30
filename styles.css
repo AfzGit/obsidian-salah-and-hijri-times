@@ -81,7 +81,10 @@
 .salah-calendar-navigation button{min-width:2.25rem;min-height:2.25rem;font-size:1.5rem;}
 .salah-calendar-loading{color:var(--text-muted);}
 .salah-calendar-legend{display:flex;flex-wrap:wrap;gap:.4rem 1rem;margin:.5rem 0 1rem;color:var(--text-muted);font-size:var(--font-ui-smaller);}
-.salah-calendar-legend-item{display:inline-flex;align-items:center;gap:.35rem;}
+.salah-calendar-legend-item{display:inline-flex;align-items:center;gap:.35rem;margin:0;padding:.15rem .3rem;border:0;border-radius:var(--radius-s);background:transparent;color:inherit;font:inherit;cursor:pointer;}
+.salah-calendar-legend-item:hover{background:var(--background-modifier-hover);color:var(--text-normal);}
+.salah-calendar-legend-item.is-disabled{opacity:.45;text-decoration:line-through;}
+.salah-calendar-legend-item:focus-visible{outline:2px solid var(--interactive-accent);}
 .salah-calendar-legend-item::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:var(--salah-legend-color,var(--text-muted));}
 .salah-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.25rem;}
 .salah-calendar-weekday{text-align:center;color:var(--text-muted);font-size:var(--font-ui-smaller);padding:.35rem 0;}
@@ -90,6 +93,7 @@
 .salah-calendar-gregorian{font-weight:var(--font-semibold);}
 .salah-calendar-hijri{font-size:var(--font-ui-smaller);color:var(--text-muted);}
 .salah-calendar-empty{min-height:3.6rem;}
+.salah-calendar-placeholder{min-height:3.6rem;border-radius:var(--radius-m);background:var(--background-secondary);opacity:.35;}
 /* Highlights are applied dynamically from the saved colours. The coloured border
    is readable without color-mix; the tints below are progressive enhancement.
    Priority 3–4 use a 2 px border so Ashura, Arafah, and Eid stand out from
@@ -100,6 +104,7 @@
 .salah-calendar-markers{display:flex;align-items:center;gap:.15rem;height:.35rem;}
 .salah-calendar-marker{display:inline-block;width:.35rem;height:.35rem;border-radius:50%;}
 .salah-calendar-day.is-selected{outline:2px solid var(--interactive-accent);}
+.salah-calendar-day:focus-visible{outline:2px solid var(--interactive-accent);}
 .salah-calendar-disclaimer{margin-top:1rem;color:var(--text-muted);font-size:var(--font-ui-smaller);line-height:1.4;}
 .salah-calendar-detail{margin-top:1.25rem;padding-top:.75rem;border-top:1px solid var(--background-modifier-border);}
 .salah-calendar-detail h3{font-size:var(--font-ui-medium);}
@@ -111,7 +116,7 @@
 .salah-calendar-time-row span{padding:.2rem 0;}
 .salah-calendar-time-row span:last-child{text-align:right;font-family:var(--font-monospace);}
 
-@media(max-width:520px){.salah-calendar-day{min-height:3rem}.salah-calendar-controls{align-items:flex-start;flex-direction:column}.salah-calendar-navigation{width:100%}.salah-calendar-month-select{flex:1;min-width:0;width:auto}.salah-calendar-legend{gap:.35rem .65rem}}
+@media(max-width:520px){.salah-calendar-day,.salah-calendar-empty,.salah-calendar-placeholder{min-height:3rem}.salah-calendar-controls{align-items:flex-start;flex-direction:column}.salah-calendar-navigation{width:100%}.salah-calendar-month-select{flex:1;min-width:0;width:auto}.salah-calendar-legend{gap:.35rem .65rem}}
 /* Hiding uses a two-class selector instead of `!important` so themes can still
    override the status bar item if they need to. */
 .status-bar .salah-hijri-status.salah-status-hidden{display:none;}

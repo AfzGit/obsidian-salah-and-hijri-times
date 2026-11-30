@@ -8,6 +8,7 @@ import { jumuahRuleForSelection, resolveJumuahTimes } from "../src/jumuah";
 import {
   HIJRI_MONTH_NAMES,
   HOLY_MONTH_HIGHLIGHT_IDS,
+  findSpecialEventDate,
   SPECIAL_HIGHLIGHT_OPTIONS,
   highlightsForDay,
   shouldNotifySpecialDay,
@@ -396,5 +397,20 @@ describe("new Hijri month reminder", () => {
     assert.equal(shouldShowHijriMonthReminder("01/04/1448", 8, false, ""), null);
     assert.equal(shouldShowHijriMonthReminder("unknown", 8, true, ""), null);
     assert.equal(shouldShowHijriMonthReminder("01/13/1448", 8, true, ""), null);
+  });
+});
+
+describe("calendar event navigation", () => {
+  it("finds the next and previous special event", () => {
+    assert.deepEqual(findSpecialEventDate({ year: 1449, month: 1, day: 1 }, 1), { year: 1449, month: 1, day: 9 });
+    assert.deepEqual(findSpecialEventDate({ year: 1449, month: 9, day: 1 }, 1), { year: 1449, month: 9, day: 20 });
+    assert.deepEqual(findSpecialEventDate({ year: 1449, month: 9, day: 5 }, 1), { year: 1449, month: 9, day: 20 });
+    assert.deepEqual(findSpecialEventDate({ year: 1449, month: 9, day: 20 }, -1), { year: 1449, month: 9, day: 1 });
+    assert.deepEqual(findSpecialEventDate({ year: 1449, month: 9, day: 1 }, -1), { year: 1449, month: 7, day: 1 });
+  });
+
+  it("moves across Hijri year boundaries", () => {
+    assert.deepEqual(findSpecialEventDate({ year: 1449, month: 12, day: 13 }, 1), { year: 1450, month: 1, day: 1 });
+    assert.deepEqual(findSpecialEventDate({ year: 1450, month: 1, day: 1 }, -1), { year: 1449, month: 12, day: 11 });
   });
 });

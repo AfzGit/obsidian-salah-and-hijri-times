@@ -139,6 +139,40 @@ export function shouldNotifySpecialDay(definition: SpecialDayDefinition, hijriDa
   return definition.notify === "each" || hijriDay === Math.min(...definition.days);
 }
 
+export interface HijriDateRef { year: number; month: number; day: number }
+
+/** Order Hijri dates without converting to a Gregorian epoch. */
+export function compareHijriDates(left: HijriDateRef, right: HijriDateRef): number {
+  return left.year - right.year || left.month - right.month || left.day - right.day;
+}
+
+/**
+ * Find the nearest special-event day strictly after or before a reference date.
+ *
+ * Period events navigate to their first day only (the same day the notification
+ * fires), while single-day events keep their actual date.
+ */
+export function findSpecialEventDate(reference: HijriDateRef, direction: 1 | -1): HijriDateRef | null {
+  let nearest: HijriDateRef | null = null;
+  for (const definition of SPECIAL_DAYS) {
+    const days = definition.notify === "first" ? [Math.min(...definition.days)] : definition.days;
+    for (const year of [reference.year - 1, reference.year, reference.year + 1]) {
+      for (const day of days) {
+        const candidate = { year, month: definition.month, day };
+        const comparison = compareHijriDates(candidate, reference);
+        if (direction > 0 ? comparison <= 0 : comparison >= 0) continue;
+        if (!nearest) {
+          nearest = candidate;
+          continue;
+        }
+        const distance = compareHijriDates(candidate, nearest);
+        if (direction > 0 ? distance < 0 : distance > 0) nearest = candidate;
+      }
+    }
+  }
+  return nearest;
+}
+
 /** Sentence used by the daily calendar-event notice. */
 export function specialDayNotice(definition: SpecialDayDefinition, hijriDay: number, monthName: string): string {
   const date = `${hijriDay} ${monthName}`;

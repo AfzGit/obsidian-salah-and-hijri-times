@@ -80,7 +80,17 @@ Open **Calendar highlights** in settings to control each category, weekday, and 
 - Monthly fasting on 13–15 (Ayyam al-Bid).
 - Any individual weekdays, each with its own colour.
 
-Ashura, Arafah, and Eid use a stronger tint than the optional and period highlights. On 30 Ramadan the cell splits between the last-10-nights colour and the potential-Eid colour. The legend lists the static categories and every special event in the displayed month. A disclaimer notes that future Hijri dates are estimates and may need an offset adjustment.
+Ashura, Arafah, and Eid use a stronger tint than the optional and period highlights. On 30 Ramadan the cell splits between the last-10-nights colour and the potential-Eid colour. The legend lists the categories and every special event in the displayed month. Each legend item is a toggle button: click it to hide or show that highlight, and the change is saved to the same settings used by the highlights editor. The calendar keeps a fixed six-week grid footprint while a month loads, so the modal and its controls do not collapse or jump.
+
+## Calendar shortcuts
+
+- **T** or **D**: jump to today's date.
+- **N** or **P**: jump to the next or previous special event.
+- **Shift + Right** or **Shift + L**: next month.
+- **Shift + Left** or **Shift + H**: previous month.
+- **Arrow keys** or **H/J/K/L**: move between days in the calendar.
+
+A disclaimer notes that future Hijri dates are estimates and may need an offset adjustment.
 
 ## Prayer and Hijri calculations
 
@@ -121,10 +131,10 @@ This plugin is distributed under the MIT License. See [LICENSE](LICENSE).
 ## Source modules
 
 - `main.ts`: Obsidian lifecycle, commands, notifications, status bar, settings, and schedule modal.
-- `src/calendar.ts`: Hijri/Gregorian calendar, API loading, month jumping, highlights, and selected-day prayer times.
+- `src/calendar.ts`: Hijri/Gregorian calendar, API loading, stable six-week grid, month/event/day keyboard navigation, highlights, and selected-day prayer times.
 - `src/calendar-data.ts`: validated calendar records, fasting/Jummah markers, and Islamic midnight/Last Third.
 - `src/calendar-highlights-modal.ts`: category, weekday, and colour controls.
-- `src/islamic-events.ts`: special-day definitions, highlight computation, notices, and the default colour palette.
+- `src/islamic-events.ts`: special-day definitions, highlight computation, event-date navigation, notices, and the default colour palette.
 - `src/jumuah.ts`: Khutbah/Jumu'ah time resolution, including reference-cycle handling.
 - `src/hijri-reminders.ts`: new-month reminder policy.
 - `src/hijri-date.ts`: Hijri rollover policy and location-local clock/date helpers.
