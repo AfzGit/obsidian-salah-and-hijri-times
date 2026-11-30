@@ -10,7 +10,7 @@
 - Added a current-month event legend, 12-month jump dropdown, and Hijri accuracy disclaimer to the calendar.
 - Added once-per-day calendar-event notices and a once-per-month new-Hijri-month reminder with acknowledge, update-now, and opt-out actions.
 - Removed calendar-entry shadows, renamed the Friday schedule/calendar row to **Jumu'ah**, made the pre-event list the only scrollbar, and enlarged the calendar-highlights editor.
-- Holy-month calendar labels now name the month and mark it as a holy month, for example **Muharram Begins (Holy Month)**.
+- Holy-month calendar labels now name the month and mark it as a holy month, for example **First of Muharram (Holy Month)**.
 
 ## 1.0.8
 
