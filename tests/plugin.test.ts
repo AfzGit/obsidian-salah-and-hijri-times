@@ -341,7 +341,7 @@ describe("Islamic calendar highlights", () => {
     assert.ok(ids({ hijriDay: 1, hijriMonth: 12, weekday: 1 }).includes("dhul-hijjah"));
     assert.deepEqual(
       [1, 7, 11, 12].map(month => specialDaysForDay(1, month).find(day => day.id === "holy-month")?.name),
-      ["Muharram (Holy Month)", "Rajab (Holy Month)", "Dhu al-Qi'dah (Holy Month)", "Dhu al-Hijjah (Holy Month)"],
+      ["Muharram Begins (Holy Month)", "Rajab Begins (Holy Month)", "Dhu al-Qi'dah Begins (Holy Month)", "Dhu al-Hijjah Begins (Holy Month)"],
     );
   });
 
