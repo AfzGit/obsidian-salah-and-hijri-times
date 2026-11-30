@@ -2,9 +2,7 @@
 
 ## Runtime boundaries
 
-The Obsidian entry point is `main.ts`. It owns plugin lifecycle, commands, settings, the status bar, minute-aligned countdown updates, and notification scheduling. Startup network work is deferred until `workspace.onLayoutReady()`.
-
-`main.ts` is a typed entry point. It owns plugin lifecycle, commands, settings, the status bar, minute-aligned countdown updates, and notification scheduling. Startup network work is deferred until `workspace.onLayoutReady()`. Portable logic belongs in `src/*`; keep `main.ts` focused on Obsidian/UI wiring. Saved settings are merged into `DEFAULTS` shallowly, so nested objects (Iqama rules, prayer offsets, notification rules) and arrays (custom times, notification history) are cloned or merged explicitly in `onload()`.
+The Obsidian entry point is `main.ts`. It owns plugin lifecycle, commands, settings, the status bar, minute-aligned countdown updates, and notification scheduling. Startup network work is deferred until `workspace.onLayoutReady()`. Portable logic belongs in `src/*`; keep `main.ts` focused on Obsidian/UI wiring. Saved settings are merged into `DEFAULTS` shallowly, so nested objects (Iqama rules, prayer offsets, notification rules) and arrays (custom times, notification history) are cloned or merged explicitly in `onload()`.
 
 The settings tab overrides `getSettingDefinitions()` with an empty list and renders imperatively through `display()`. It builds a top-aligned horizontal flex tab bar (Location, Prayer times, Calendar, Iqama and times, Status bar, Notifications, Other) above the active panel, with a divider between the bar and the panel; the bar wraps onto additional rows when space is tight. `activeTab` is instance state, and `refreshAtCurrentScroll()` re-renders only that panel while restoring the pane's `scrollTop`; changing a setting therefore never resets the view to the top or the first tab. Clicking a different tab intentionally scrolls the new panel to the top. This keeps the dynamic Iqama rows and modal editors working while satisfying the official lint rule for Obsidian 1.13+; `display()` remains the fallback for older app versions.
 
@@ -80,4 +78,4 @@ Run `npm run lint:obsidian` to check the source against the official `eslint-plu
 
 ## Release process
 
-`.github/workflows/release.yml` runs on any pushed tag. It installs dependencies with `npm ci`, runs the tests, builds the plugin, verifies that the tag matches `manifest.json`, creates a build-provenance attestation, and publishes a GitHub release with `main.js`, `manifest.json`, and `styles.css` attached. The tag must match the manifest version exactly (for example `1.0.4`, without a `v` prefix).
+`.github/workflows/release.yml` runs on any pushed tag. It installs dependencies with `npm ci`, runs the tests, builds the plugin, verifies that the tag matches `manifest.json`, creates a build-provenance attestation, and publishes a GitHub release with `main.js`, `manifest.json`, and `styles.css` attached. The tag must match the manifest version exactly (for example `1.1.0`, without a `v` prefix).
