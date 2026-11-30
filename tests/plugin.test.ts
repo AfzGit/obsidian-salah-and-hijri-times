@@ -7,6 +7,8 @@ import { buildConfiguredEvents } from "../src/schedule-events";
 import { jumuahRuleForSelection, resolveJumuahTimes } from "../src/jumuah";
 import {
   HIJRI_MONTH_NAMES,
+  HOLY_MONTH_HIGHLIGHT_IDS,
+  SPECIAL_HIGHLIGHT_OPTIONS,
   highlightsForDay,
   shouldNotifySpecialDay,
   specialDayNotice,
@@ -336,11 +338,17 @@ describe("Islamic calendar highlights", () => {
   });
 
   it("marks holy-month starts and the first ten days of Dhu al-Hijjah", () => {
-    assert.ok(ids({ hijriDay: 1, hijriMonth: 11, weekday: 1 }).includes("holy-month"));
-    assert.ok(ids({ hijriDay: 1, hijriMonth: 7, weekday: 1 }).includes("holy-month"));
+    assert.ok(ids({ hijriDay: 1, hijriMonth: 1, weekday: 1 }).includes("holy-month-muharram"));
+    assert.ok(ids({ hijriDay: 1, hijriMonth: 7, weekday: 1 }).includes("holy-month-rajab"));
+    assert.ok(ids({ hijriDay: 1, hijriMonth: 11, weekday: 1 }).includes("holy-month-dhu-al-qidah"));
+    assert.ok(ids({ hijriDay: 1, hijriMonth: 12, weekday: 1 }).includes("holy-month-dhu-al-hijjah"));
     assert.ok(ids({ hijriDay: 1, hijriMonth: 12, weekday: 1 }).includes("dhul-hijjah"));
     assert.deepEqual(
-      [1, 7, 11, 12].map(month => specialDaysForDay(1, month).find(day => day.id === "holy-month")?.name),
+      HOLY_MONTH_HIGHLIGHT_IDS.map((id, index) => specialDaysForDay(1, [1, 7, 11, 12][index]).find(day => day.id === id)?.name),
+      ["First of Muharram (Holy Month)", "First of Rajab (Holy Month)", "First of Dhu al-Qi'dah (Holy Month)", "First of Dhu al-Hijjah (Holy Month)"],
+    );
+    assert.deepEqual(
+      HOLY_MONTH_HIGHLIGHT_IDS.map(id => SPECIAL_HIGHLIGHT_OPTIONS.find(option => option.id === id)?.label),
       ["First of Muharram (Holy Month)", "First of Rajab (Holy Month)", "First of Dhu al-Qi'dah (Holy Month)", "First of Dhu al-Hijjah (Holy Month)"],
     );
   });

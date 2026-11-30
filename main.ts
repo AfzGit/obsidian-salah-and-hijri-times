@@ -49,6 +49,7 @@ import { jumuahRuleForSelection, jumuahRuleSelection, resolveJumuahTimes } from 
 import {
   DEFAULT_HIGHLIGHT_COLORS,
   HIJRI_MONTH_NAMES,
+  HOLY_MONTH_HIGHLIGHT_IDS,
   SPECIAL_HIGHLIGHT_OPTIONS,
   shouldNotifySpecialDay,
   specialDayNotice,
@@ -303,6 +304,22 @@ export default class SalahPlugin extends Plugin {
       ...DEFAULTS.calendarHighlights.colors,
       ...(this.settings.calendarHighlights.colors ?? {}),
     };
+    // The old release exposed a single "Start of a holy month" toggle. Carry
+    // its on/off state and colour into the four per-month entries.
+    const legacySpecialEvents = saved?.calendarHighlights?.specialEvents;
+    const legacyColors = saved?.calendarHighlights?.colors;
+    const legacyHolyMonthEnabled = legacySpecialEvents?.["holy-month"];
+    const legacyHolyMonthColor = legacyColors?.["holy-month"];
+    for (const id of HOLY_MONTH_HIGHLIGHT_IDS) {
+      if (legacyHolyMonthEnabled === false && legacySpecialEvents?.[id] === undefined) {
+        this.settings.calendarHighlights.specialEvents[id] = false;
+      }
+      if (legacyHolyMonthColor && legacyColors?.[id] === undefined) {
+        this.settings.calendarHighlights.colors[id] = legacyHolyMonthColor;
+      }
+    }
+    delete this.settings.calendarHighlights.specialEvents["holy-month"];
+    delete this.settings.calendarHighlights.colors["holy-month"];
     this.settings.newHijriMonthReminder = this.settings.newHijriMonthReminder ?? true;
     this.settings.lastHijriMonthReminderKey = this.settings.lastHijriMonthReminderKey ?? "";
     delete this.settings.iqama.Sunset;

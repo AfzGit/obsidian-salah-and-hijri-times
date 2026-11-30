@@ -74,7 +74,7 @@ Custom daily times and fixed Iqama entries accept 24-hour `HH:mm` values or the 
 
 Open **Calendar highlights** in settings to control each category, weekday, and colour. Categories are independent:
 
-- Special Islamic days: Tasu'a (9 Muharram), Ashura (10 Muharram), the month of Ramadan, the last 10 nights (20–30 Ramadan), potential Eid on 30 Ramadan, Eid al-Fitr (1 Shawwal), the first day of the four holy months (labelled **First of Muharram (Holy Month)**, **First of Rajab (Holy Month)**, and so on), the first 10 days of Dhu al-Hijjah, Arafah (9 Dhu al-Hijjah), Eid al-Adha (10 Dhu al-Hijjah), and the days of Tashreeq (11–13 Dhu al-Hijjah).
+- Special Islamic days: Tasu'a (9 Muharram), Ashura (10 Muharram), the month of Ramadan, the last 10 nights (20–30 Ramadan), potential Eid on 30 Ramadan, Eid al-Fitr (1 Shawwal), the first day of the four holy months (each has its own toggle and colour, labelled **First of Muharram (Holy Month)**, **First of Rajab (Holy Month)**, and so on), the first 10 days of Dhu al-Hijjah, Arafah (9 Dhu al-Hijjah), Eid al-Adha (10 Dhu al-Hijjah), and the days of Tashreeq (11–13 Dhu al-Hijjah).
 - Jumu'ah on Fridays.
 - Weekly fasting on Mondays and Thursdays.
 - Monthly fasting on 13–15 (Ayyam al-Bid).

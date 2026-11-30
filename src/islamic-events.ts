@@ -44,18 +44,26 @@ const daysIn = (first: number, last: number): number[] =>
 export const SPECIAL_DAYS: SpecialDayDefinition[] = [
   { id: "tasu-a", name: "Tasu'a", month: 1, days: [9], priority: 1, notify: "each", notice: { kind: "day", name: "Tasu'a" } },
   { id: "ashura", name: "Ashura", month: 1, days: [10], priority: 3, notify: "each", notice: { kind: "day", name: "Ashura" } },
-  { id: "holy-month", name: "First of Muharram (Holy Month)", month: 1, days: [1], priority: 2, notify: "each", notice: { kind: "start", name: "The holy month of Muharram" } },
-  { id: "holy-month", name: "First of Rajab (Holy Month)", month: 7, days: [1], priority: 2, notify: "each", notice: { kind: "start", name: "The holy month of Rajab" } },
+  { id: "holy-month-muharram", name: "First of Muharram (Holy Month)", month: 1, days: [1], priority: 2, notify: "each", notice: { kind: "start", name: "The holy month of Muharram" } },
+  { id: "holy-month-rajab", name: "First of Rajab (Holy Month)", month: 7, days: [1], priority: 2, notify: "each", notice: { kind: "start", name: "The holy month of Rajab" } },
   { id: "ramadan", name: "Ramadan", month: 9, days: daysIn(1, 30), priority: 2, notify: "first", notice: { kind: "start", name: "The month of Ramadan" } },
   { id: "last-ten", name: "Last 10 nights of Ramadan", month: 9, days: daysIn(20, 30), priority: 3, notify: "first", notice: { kind: "start", name: "The last 10 nights of Ramadan" } },
   { id: "eid-fitr-potential", name: "Potential Eid al-Fitr", month: 9, days: [30], priority: 3, notify: "each", notice: { kind: "day", name: "Eid al-Fitr" } },
   { id: "eid-fitr", name: "Eid al-Fitr", month: 10, days: [1], priority: 4, notify: "each", notice: { kind: "day", name: "Eid al-Fitr" } },
-  { id: "holy-month", name: "First of Dhu al-Qi'dah (Holy Month)", month: 11, days: [1], priority: 2, notify: "each", notice: { kind: "start", name: "The holy month of Dhu al-Qi'dah" } },
-  { id: "holy-month", name: "First of Dhu al-Hijjah (Holy Month)", month: 12, days: [1], priority: 2, notify: "each", notice: { kind: "start", name: "The holy month of Dhu al-Hijjah" } },
+  { id: "holy-month-dhu-al-qidah", name: "First of Dhu al-Qi'dah (Holy Month)", month: 11, days: [1], priority: 2, notify: "each", notice: { kind: "start", name: "The holy month of Dhu al-Qi'dah" } },
+  { id: "holy-month-dhu-al-hijjah", name: "First of Dhu al-Hijjah (Holy Month)", month: 12, days: [1], priority: 2, notify: "each", notice: { kind: "start", name: "The holy month of Dhu al-Hijjah" } },
   { id: "dhul-hijjah", name: "First 10 days of Dhu al-Hijjah", month: 12, days: daysIn(1, 10), priority: 2, notify: "first", notice: { kind: "start", name: "The first 10 days of Dhu al-Hijjah" } },
   { id: "arafah", name: "Arafah", month: 12, days: [9], priority: 3, notify: "each", notice: { kind: "day", name: "Arafah" } },
   { id: "eid-adha", name: "Eid al-Adha", month: 12, days: [10], priority: 4, notify: "each", notice: { kind: "day", name: "Eid al-Adha" } },
   { id: "tashreeq", name: "Days of Tashreeq", month: 12, days: daysIn(11, 13), priority: 2, notify: "first", notice: { kind: "start", name: "The days of Tashreeq" } },
+];
+
+/** Holy-month IDs share one migration path for the older single toggle. */
+export const HOLY_MONTH_HIGHLIGHT_IDS = [
+  "holy-month-muharram",
+  "holy-month-rajab",
+  "holy-month-dhu-al-qidah",
+  "holy-month-dhu-al-hijjah",
 ];
 
 /** Unique highlight toggles shown in settings, notifications, and the colour editor. */
@@ -66,7 +74,10 @@ export const SPECIAL_HIGHLIGHT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: "last-ten", label: "Last 10 nights of Ramadan" },
   { id: "eid-fitr-potential", label: "Potential Eid al-Fitr (30 Ramadan)" },
   { id: "eid-fitr", label: "Eid al-Fitr (1 Shawwal)" },
-  { id: "holy-month", label: "Start of a holy month" },
+  { id: "holy-month-muharram", label: "First of Muharram (Holy Month)" },
+  { id: "holy-month-rajab", label: "First of Rajab (Holy Month)" },
+  { id: "holy-month-dhu-al-qidah", label: "First of Dhu al-Qi'dah (Holy Month)" },
+  { id: "holy-month-dhu-al-hijjah", label: "First of Dhu al-Hijjah (Holy Month)" },
   { id: "dhul-hijjah", label: "First 10 days of Dhu al-Hijjah" },
   { id: "arafah", label: "Arafah (9 Dhu al-Hijjah)" },
   { id: "eid-adha", label: "Eid al-Adha (10 Dhu al-Hijjah)" },
@@ -81,7 +92,10 @@ export const DEFAULT_HIGHLIGHT_COLORS: Record<string, string> = {
   "last-ten": "#74c7ec",
   "eid-fitr-potential": "#f9e2af",
   "eid-fitr": "#a6e3a1",
-  "holy-month": "#f5c2e7",
+  "holy-month-muharram": "#f5c2e7",
+  "holy-month-rajab": "#f5c2e7",
+  "holy-month-dhu-al-qidah": "#f5c2e7",
+  "holy-month-dhu-al-hijjah": "#f5c2e7",
   "dhul-hijjah": "#fab387",
   arafah: "#f38ba8",
   "eid-adha": "#7dcfb6",
