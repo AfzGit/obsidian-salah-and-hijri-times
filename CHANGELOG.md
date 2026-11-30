@@ -10,7 +10,7 @@
 - Added a current-month event legend, 12-month jump dropdown, and Hijri accuracy disclaimer to the calendar.
 - Kept the calendar's six-week grid height stable while a month loads, made each legend item a clickable highlight toggle that persists to settings, and added keyboard shortcuts for today, events, months, and day movement.
 - Added once-per-day calendar-event notices and a once-per-month new-Hijri-month reminder with acknowledge, update-now, and opt-out actions.
-- Removed calendar-entry shadows, renamed the Friday schedule/calendar row to **Jumu'ah**, made the pre-event list the only scrollbar, and enlarged the calendar-highlights editor.
+- Removed calendar-entry shadows, showed Dhuhr and an orange **Jumu'ah** row together on Fridays, made the pre-event list the only scrollbar, and enlarged the calendar-highlights editor.
 - Holy months now have individual highlight toggles and colours, labelled **First of Muharram (Holy Month)**, **First of Rajab (Holy Month)**, **First of Dhu al-Qi'dah (Holy Month)**, and **First of Dhu al-Hijjah (Holy Month)**.
 
 ## 1.0.8

@@ -27,8 +27,8 @@
 .theme-dark .salah-prayer-sunrise{color:#fbbf24;}
 .salah-schedule-meta{margin-top:1em;padding-top:.5em;border-top:1px solid var(--background-modifier-border);}
 .salah-schedule-custom{color:var(--text-muted);}
-.salah-schedule-friday .salah-schedule-name,.salah-schedule-friday .salah-schedule-prayer-time{color:var(--interactive-accent);font-weight:var(--font-semibold);}
-.salah-schedule-friday .salah-schedule-iqama-time{color:var(--text-normal);}
+.salah-schedule-jumuah .salah-schedule-name,.salah-schedule-jumuah .salah-schedule-prayer-time,.salah-schedule-jumuah .salah-schedule-iqama-time{color:var(--color-orange,#f59e0b);font-weight:var(--font-semibold);}
+.salah-calendar-time-row.salah-schedule-jumuah span{color:var(--color-orange,#f59e0b);}
 .salah-schedule-actions{display:flex;flex-wrap:wrap;gap:var(--size-4-2);justify-content:flex-end;margin-top:1em;}
 
 

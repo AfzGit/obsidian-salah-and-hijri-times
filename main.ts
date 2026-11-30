@@ -212,15 +212,16 @@ function scheduleLines(schedule: Schedule, events: TimelineEvent[], settings: Se
   const jumuah = schedule.weekday === 5 && settings.jumuah.enabled
     ? resolveJumuahTimes(settings.jumuah, schedule.prayers)
     : null;
-  const rows = schedule.prayers.map((prayer) => {
+  const rows: string[] = [];
+  for (const prayer of schedule.prayers) {
+    const iqama = events.find((event) => event.kind === "iqama" && event.name === iqamaEventName(prayer.name));
+    rows.push(prayerDisplayName(prayer.name) + ": " + displayClock(prayer.time, use24Hour) + " [" + (iqama ? displayClock(iqama.time, use24Hour) : "—") + "]");
     if (prayer.name === "Dhuhr" && jumuah && (jumuah.khutbah || jumuah.iqama)) {
       const khutbah = displayClock(jumuah.khutbah ?? prayer.time, use24Hour);
-      const iqama = jumuah.iqama ? displayClock(jumuah.iqama, use24Hour) : "—";
-      return "Jumu'ah: " + khutbah + " [" + iqama + "]";
+      const jumuahIqama = jumuah.iqama ? displayClock(jumuah.iqama, use24Hour) : "—";
+      rows.push("Jumu'ah: " + khutbah + " [" + jumuahIqama + "]");
     }
-    const iqama = events.find((event) => event.kind === "iqama" && event.name === iqamaEventName(prayer.name));
-    return prayerDisplayName(prayer.name) + ": " + displayClock(prayer.time, use24Hour) + " [" + (iqama ? displayClock(iqama.time, use24Hour) : "—") + "]";
-  });
+  }
   rows.push(...events.filter((event) => event.kind === "custom").map((event) => event.name + ": " + displayClock(event.time, use24Hour)));
   rows.push("", "Hijri: " + schedule.hijriDate, "Location: " + schedule.locationName);
   return rows;
@@ -744,24 +745,10 @@ class ScheduleModal extends Modal {
     const table = this.contentEl.createEl("table", { cls: "salah-schedule-table" });
     const body = table.createEl("tbody");
     const use24Hour = this.settings.use24HourTime;
+    const jumuah = this.schedule.weekday === 5 && this.settings.jumuah.enabled
+      ? resolveJumuahTimes(this.settings.jumuah, this.schedule.prayers)
+      : null;
     for (const prayer of this.schedule.prayers) {
-      const jumuah = prayer.name === "Dhuhr" && this.schedule.weekday === 5 && this.settings.jumuah.enabled
-        ? resolveJumuahTimes(this.settings.jumuah, this.schedule.prayers)
-        : null;
-      if (prayer.name === "Dhuhr" && jumuah && (jumuah.khutbah || jumuah.iqama)) {
-        // Jumu'ah replaces Dhuhr on Fridays; the khutbah is the main time and
-        // the Iqama stays in the same bracket column as every other row.
-        const row = body.createEl("tr", { cls: "salah-schedule-row salah-schedule-friday" });
-        const label = row.createEl("th", { cls: "salah-schedule-name salah-prayer-dhuhr", text: "Jumu'ah" });
-        label.setAttr("scope", "row");
-        row.createEl("td", { cls: "salah-schedule-colon", text: ":" });
-        row.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(jumuah.khutbah ?? prayer.time, use24Hour) });
-        row.createEl("td", {
-          cls: "salah-schedule-iqama-time",
-          text: "[" + (jumuah.iqama ? displayClock(jumuah.iqama, use24Hour) : "—") + "]",
-        });
-        continue;
-      }
       const row = body.createEl("tr", { cls: "salah-schedule-row" });
       const label = row.createEl("th", {
         cls: "salah-schedule-name salah-prayer-" + prayer.name.toLowerCase(),
@@ -776,6 +763,19 @@ class ScheduleModal extends Modal {
         cls: "salah-schedule-iqama-time",
         text: "[" + (iqama ? displayClock(iqama.time, use24Hour) : "—") + "]",
       });
+
+      // Keep Dhuhr visible and add a separate orange Jumu'ah row after it.
+      if (prayer.name === "Dhuhr" && jumuah && (jumuah.khutbah || jumuah.iqama)) {
+        const jumuahRow = body.createEl("tr", { cls: "salah-schedule-row salah-schedule-jumuah" });
+        const jumuahLabel = jumuahRow.createEl("th", { cls: "salah-schedule-name", text: "Jumu'ah" });
+        jumuahLabel.setAttr("scope", "row");
+        jumuahRow.createEl("td", { cls: "salah-schedule-colon", text: ":" });
+        jumuahRow.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(jumuah.khutbah ?? prayer.time, use24Hour) });
+        jumuahRow.createEl("td", {
+          cls: "salah-schedule-iqama-time",
+          text: "[" + (jumuah.iqama ? displayClock(jumuah.iqama, use24Hour) : "—") + "]",
+        });
+      }
     }
     for (const event of this.events.filter((item) => item.kind === "custom")) {
       const row = body.createEl("tr", { cls: "salah-schedule-row salah-schedule-custom" });

@@ -672,7 +672,7 @@ export class PrayerCalendarModal extends Modal {
       const time = entry.api.timings[name];
       if (time) adjusted.set(name, this.adjustedPrayerTime(name, time));
     }
-    // Jumu'ah replaces Dhuhr only on Friday, and only when the user enabled it.
+    // On Friday Dhuhr remains visible and Jumu'ah is added as a separate row.
     const jumuah = entry.gregorian.getDay() === 5 && this.settings.jumuah.enabled
       ? resolveJumuahTimes(this.settings.jumuah, Array.from(adjusted, ([name, time]) => ({ name, time })))
       : null;
@@ -680,16 +680,15 @@ export class PrayerCalendarModal extends Modal {
 
     for (const [name, value] of adjusted) {
       const row = rows.createDiv({ cls: "salah-calendar-time-row" });
-      if (name === "Dhuhr" && usesJumuah && jumuah) {
-        row.addClass("salah-schedule-friday");
-        row.createSpan({ cls: "salah-prayer-dhuhr", text: "Jumu'ah" });
-        const khutbah = jumuah.khutbah ? displayTime(jumuah.khutbah, this.settings.use24HourTime) : "—";
-        const iqama = jumuah.iqama ? displayTime(jumuah.iqama, this.settings.use24HourTime) : "—";
-        row.createSpan({ text: `${khutbah} [${iqama}]` });
-        continue;
-      }
       row.createSpan({ cls: `salah-prayer-${name.toLowerCase()}`, text: name });
       row.createSpan({ text: displayTime(value, this.settings.use24HourTime) });
+      if (name === "Dhuhr" && usesJumuah && jumuah) {
+        const jumuahRow = rows.createDiv({ cls: "salah-calendar-time-row salah-schedule-jumuah" });
+        const khutbah = jumuah.khutbah ? displayTime(jumuah.khutbah, this.settings.use24HourTime) : "—";
+        const iqama = jumuah.iqama ? displayTime(jumuah.iqama, this.settings.use24HourTime) : "—";
+        jumuahRow.createSpan({ text: "Jumu'ah" });
+        jumuahRow.createSpan({ text: `${khutbah} [${iqama}]` });
+      }
     }
 
     const maghrib = adjusted.get("Maghrib");

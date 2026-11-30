@@ -20,7 +20,7 @@ An Obsidian plugin built for daily prayer times, Iqama, Hijri dates, calendar, a
 
 - Show the next prayer, Iqama, or custom event and its live countdown in the status bar.
 - Right-click the status bar countdown for quick actions: update Iqama times, set the Hijri offset, view the calendar, or display today's prayer times.
-- Open a prayer schedule with prayer and Iqama times, the calculated Islamic midnight and Last Third, Hijri date, and location. On Friday, Dhuhr is replaced by **Jumu'ah** with the Khutbah start and Jumu'ah Iqama times. The schedule aligns its time columns in a table and includes buttons for **Update Iqama times**, **Set Hijri offset**, and **View calendar**.
+- Open a prayer schedule with prayer and Iqama times, the calculated Islamic midnight and Last Third, Hijri date, and location. On Friday, both Dhuhr and **Jumu'ah** are shown; the orange Jumu'ah row gives the Khutbah start and Jumu'ah Iqama times. The schedule aligns its time columns in a table and includes buttons for **Update Iqama times**, **Set Hijri offset**, and **View calendar**.
 - Browse a calendar by Hijri month or Gregorian month, with independent highlights for special Islamic days, Jumu'ah, weekly and monthly fasting, and any chosen weekdays. Each highlight has its own colour. Select a day to see its prayer times, midnight, and Last Third.
 - Jump up to 12 months in either direction from the calendar dropdown, and see the current month's special events in the legend.
 - Get a once-per-day notice for enabled Islamic calendar events, plus a once-per-month reminder to check the Hijri offset against the local moon sighting.
@@ -98,7 +98,7 @@ Prayer times and calendar dates are provided by the [AlAdhan API](https://aladha
 
 Sunset is represented by Maghrib in the prayer schedule; there is no separate Sunset Iqama because Maghrib is the sunset prayer.
 
-On Friday, the schedule replaces Dhuhr with a **Jumu'ah** row showing the Khutbah start time and the Jumu'ah Iqama in brackets. Enable or disable Jumu'ah support in the Iqama settings; it is only shown on Fridays. Both times can be fixed or offset from Dhuhr, and either can be offset from the other. A reference cycle resolves to a dash instead of looping.
+On Friday, the schedule keeps Dhuhr and adds an orange **Jumu'ah** row showing the Khutbah start time and the Jumu'ah Iqama in brackets. Enable or disable Jumu'ah support in the Iqama settings; it is only shown on Fridays. Both times can be fixed or offset from Dhuhr, and either can be offset from the other. A reference cycle resolves to a dash instead of looping.
 
 ## Development checks
 

@@ -7,23 +7,21 @@ import { resolveJumuahTimes } from "./jumuah";
  * Maghrib is the sunset prayer and is the only evening prayer/Iqama entry.
  */
 export function buildConfiguredEvents(schedule: Schedule, settings: Settings): TimelineEvent[] {
-  // On Friday an enabled Jumu'ah replaces the Dhuhr prayer and its Iqama.
+  // On Friday Dhuhr remains visible; Jumu'ah adds separate Khutbah and Iqama
+  // entries so the timeline, status bar, and notifications include both.
   const jumuah = settings.jumuah?.enabled && schedule.weekday === 5
     ? resolveJumuahTimes(settings.jumuah, schedule.prayers)
     : null;
-  const usesJumuah = Boolean(jumuah && (jumuah.khutbah || jumuah.iqama));
-  const events: TimelineEvent[] = schedule.prayers
-    .filter(prayer => !(usesJumuah && prayer.name === "Dhuhr"))
-    .map(prayer => ({
-      ...prayer,
-      name: prayer.name === "Tahajjud" ? "Last Third" : prayer.name,
-      kind: "prayer",
-    }));
+  const events: TimelineEvent[] = schedule.prayers.map(prayer => ({
+    ...prayer,
+    name: prayer.name === "Tahajjud" ? "Last Third" : prayer.name,
+    kind: "prayer",
+  }));
   if (jumuah?.khutbah) events.push({ name: "Khutbah", time: jumuah.khutbah, kind: "prayer" });
   if (jumuah?.iqama) events.push({ name: "Jumu'ah Iqama", time: jumuah.iqama, kind: "iqama" });
 
   for (const [name, rule] of Object.entries(settings.iqama)) {
-    if (name === "Sunset" || (usesJumuah && name === "Dhuhr") || rule.mode === "disabled") continue;
+    if (name === "Sunset" || rule.mode === "disabled") continue;
     const baseName = rule.mode === "offset" && name === "Tahajjud" && rule.from === "Fajr"
       ? "Fajr"
       : name;

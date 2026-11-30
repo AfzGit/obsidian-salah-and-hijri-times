@@ -290,15 +290,15 @@ describe("Friday schedule events", () => {
     customTimes: [], prayerTimeOffsets: {},
   } satisfies Settings;
 
-  it("replaces Dhuhr and its Iqama with Khutbah and Jumu'ah Iqama on Friday", () => {
+  it("keeps Dhuhr and also adds Khutbah and Jumu'ah Iqama on Friday", () => {
     const events = buildConfiguredEvents(schedule, base);
+    assert.ok(events.some(event => event.name === "Dhuhr" && event.time === "12:00"));
+    assert.ok(events.some(event => event.name === "Dhuhr Iqama" && event.time === "13:10"));
     assert.ok(events.some(event => event.name === "Khutbah" && event.time === "12:00"));
     assert.ok(events.some(event => event.name === "Jumu'ah Iqama" && event.time === "12:30"));
-    assert.equal(events.some(event => event.name === "Dhuhr"), false);
-    assert.equal(events.some(event => event.name === "Dhuhr Iqama"), false);
   });
 
-  it("keeps the normal Dhuhr rows on other days and when Jumu'ah is disabled", () => {
+  it("omits Jumu'ah entries on other days and when Jumu'ah is disabled", () => {
     const monday = buildConfiguredEvents({ ...schedule, weekday: 1 }, base);
     assert.ok(monday.some(event => event.name === "Dhuhr"));
     assert.ok(monday.some(event => event.name === "Dhuhr Iqama"));
