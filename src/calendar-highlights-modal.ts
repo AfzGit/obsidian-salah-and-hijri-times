@@ -1,7 +1,6 @@
 import { App, Modal, Setting } from "obsidian";
 import type { CalendarHighlightSettings } from "./types";
 import {
-  COLOR_PRESETS,
   DEFAULT_HIGHLIGHT_COLORS,
   SPECIAL_HIGHLIGHT_OPTIONS,
   WEEKDAY_NAMES,
@@ -15,7 +14,6 @@ import {
  */
 export class CalendarHighlightsModal extends Modal {
   private readonly updated: CalendarHighlightSettings;
-  private preset = "catppuccin";
 
   constructor(
     app: App,
@@ -40,26 +38,6 @@ export class CalendarHighlightsModal extends Modal {
     this.contentEl.empty();
     this.contentEl.createEl("h2", { text: "Calendar highlights" });
     this.contentEl.createEl("p", { text: "Choose which days to highlight and the colour used in the calendar." });
-
-    new Setting(this.contentEl)
-      .setName("Colour preset")
-      .setDesc("Applies a starting palette; individual colours stay editable below.")
-      .addDropdown((dropdown) => {
-        for (const [id, preset] of Object.entries(COLOR_PRESETS)) dropdown.addOption(id, preset.label);
-        dropdown.setValue(this.preset).onChange((value) => {
-          this.preset = value;
-        });
-      })
-      .addButton((button) => button.setButtonText("Apply preset").onClick(() => {
-        const preset = COLOR_PRESETS[this.preset];
-        if (!preset) return;
-        Object.assign(this.updated.colors, preset.colors);
-        this.render();
-      }))
-      .addButton((button) => button.setButtonText("Reset colours").onClick(() => {
-        this.updated.colors = { ...DEFAULT_HIGHLIGHT_COLORS };
-        this.render();
-      }));
 
     const scroll = this.contentEl.createDiv({ cls: "salah-highlight-scroll" });
 

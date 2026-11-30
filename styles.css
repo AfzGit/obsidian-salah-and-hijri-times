@@ -62,7 +62,8 @@
 .salah-time-period{margin-left:.25rem;}
 
 .salah-notification-modal{width:min(42rem,calc(100vw - 2rem));}
-.salah-notification-grid{display:grid;gap:.15rem;max-height:60vh;overflow:auto;}
+.salah-notification-modal .modal-content{display:flex;flex-direction:column;max-height:calc(100vh - 8rem);overflow:hidden;}
+.salah-notification-grid{display:grid;gap:.15rem;flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;}
 .salah-notification-row{display:grid;grid-template-columns:minmax(8rem,1fr) 8rem 9rem;align-items:center;gap:.75rem;padding:.35rem .5rem;border-bottom:1px solid var(--background-modifier-border);}
 .salah-notification-heading{position:sticky;top:0;z-index:1;background:var(--modal-background);font-weight:var(--font-semibold);}
 .salah-event-at-time{color:var(--interactive-accent);}
@@ -84,17 +85,18 @@
 .salah-calendar-legend-item::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:var(--salah-legend-color,var(--text-muted));}
 .salah-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.25rem;}
 .salah-calendar-weekday{text-align:center;color:var(--text-muted);font-size:var(--font-ui-smaller);padding:.35rem 0;}
-.salah-calendar-day{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15rem;min-height:3.6rem;padding:.25rem;border:1px solid transparent;border-radius:var(--radius-m);background:var(--background-secondary);color:var(--text-normal);font-variant-numeric:tabular-nums;box-sizing:border-box;}
+.salah-calendar-day{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15rem;min-height:3.6rem;padding:.25rem;border:1px solid transparent;border-radius:var(--radius-m);background:var(--background-secondary);color:var(--text-normal);font-variant-numeric:tabular-nums;box-sizing:border-box;box-shadow:none;}
+.salah-calendar-grid button.salah-calendar-day{box-shadow:none;}
 .salah-calendar-gregorian{font-weight:var(--font-semibold);}
 .salah-calendar-hijri{font-size:var(--font-ui-smaller);color:var(--text-muted);}
 .salah-calendar-empty{min-height:3.6rem;}
-/* Highlights are applied dynamically from the saved colours. The border and
-   bottom stripe are readable without color-mix; the tints below are progressive
-   enhancement. Priority 3–4 get a full ring so Ashura, Arafah, and Eid stand out
-   from Tasu'a and the period highlights. */
-.salah-calendar-grid .salah-calendar-day.salah-calendar-highlight{border-color:var(--salah-highlight-color);box-shadow:inset 0 -4px 0 var(--salah-highlight-color);}
+/* Highlights are applied dynamically from the saved colours. The coloured border
+   is readable without color-mix; the tints below are progressive enhancement.
+   Priority 3–4 use a 2 px border so Ashura, Arafah, and Eid stand out from
+   Tasu'a and the period highlights. */
+.salah-calendar-grid .salah-calendar-day.salah-calendar-highlight{border-color:var(--salah-highlight-color);}
 .salah-calendar-grid .salah-calendar-day.salah-calendar-highlight-3,
-.salah-calendar-grid .salah-calendar-day.salah-calendar-highlight-4{box-shadow:inset 0 0 0 2px var(--salah-highlight-color),inset 0 -5px 0 var(--salah-highlight-color);}
+.salah-calendar-grid .salah-calendar-day.salah-calendar-highlight-4{border-width:2px;}
 .salah-calendar-markers{display:flex;align-items:center;gap:.15rem;height:.35rem;}
 .salah-calendar-marker{display:inline-block;width:.35rem;height:.35rem;border-radius:50%;}
 .salah-calendar-day.is-selected{outline:2px solid var(--interactive-accent);}
@@ -156,8 +158,9 @@
 @media(max-width:600px){.salah-iqama-table th{width:6.5rem;white-space:normal;}.salah-iqama-table td.salah-iqama-rule{width:10rem;}}
 
 /* Calendar colour editor and the new-month reminder. */
-.salah-highlights-modal{width:min(36rem,calc(100vw - 2rem));}
-.salah-highlight-scroll{max-height:55vh;overflow-y:auto;padding-right:.5rem;margin:1rem 0;}
+.salah-highlights-modal{width:min(48rem,calc(100vw - 2rem));max-height:calc(100vh - 3rem);}
+.salah-highlights-modal .modal-content{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden;}
+.salah-highlight-scroll{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;padding-right:.5rem;margin:1rem 0;}
 .salah-highlight-scroll .setting-item{padding:.4rem 0;}
 .salah-highlight-scroll .setting-item-control{gap:.5rem;}
 .salah-month-reminder{max-width:26rem;}

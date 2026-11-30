@@ -449,7 +449,7 @@ export class PrayerCalendarModal extends Modal {
       const row = rows.createDiv({ cls: "salah-calendar-time-row" });
       if (name === "Dhuhr" && usesJumuah && jumuah) {
         row.addClass("salah-schedule-friday");
-        row.createSpan({ cls: "salah-prayer-dhuhr", text: "Friday" });
+        row.createSpan({ cls: "salah-prayer-dhuhr", text: "Jumu'ah" });
         const khutbah = jumuah.khutbah ? displayTime(jumuah.khutbah, this.settings.use24HourTime) : "—";
         const iqama = jumuah.iqama ? displayTime(jumuah.iqama, this.settings.use24HourTime) : "—";
         row.createSpan({ text: `${khutbah} [${iqama}]` });

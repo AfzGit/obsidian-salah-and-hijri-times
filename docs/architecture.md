@@ -15,7 +15,7 @@ Pure calculations are kept independent from Obsidian APIs so they can run under 
 - `src/hijri-date.ts` handles rollover policy, location-local dates, and shifted Gregorian conversion dates.
 - `src/schedule-events.ts` combines prayer times, Iqama rules, Friday Jumu'ah entries, and valid custom events.
 - `src/jumuah.ts` resolves Khutbah/Jumu'ah Iqama rules and detects reference cycles.
-- `src/islamic-events.ts` defines special-day periods, computes highlights, and formats notices and colour presets.
+- `src/islamic-events.ts` defines special-day periods, computes highlights, formats notices, and provides the default colour palette.
 - `src/hijri-reminders.ts` implements the once-per-month reminder policy.
 - `src/calendar-data.ts` validates API date records, computes fasting/Jummah markers, and derives Islamic midnight and Last Third from Maghrib/Fajr.
 - `src/prayer-times.ts` and `src/calendar.ts` make HTTP requests through Obsidian's `requestUrl()` API.
@@ -62,7 +62,7 @@ The prayer-times modal reuses the same command executor for its **Update Iqama t
 
 ## Schedule modal layout
 
-The prayer-times modal renders one `<table class="salah-schedule-table">` rather than one grid per row. Each row has four cells: prayer name (`<th scope="row">`), colon, prayer time, and Iqama time. The prayer-time cell is right-aligned, so `4:59 am` and `12:00 pm` end at the same x position and the Iqama brackets line up. Per-row grids could not do this: each row sized its own columns independently, so variable-length clock strings shifted the brackets. Custom daily times span the prayer-time and Iqama columns with `colspan="2"`. Midnight is a normal schedule row with `[—]` in the Iqama column because it has no Iqama. On Friday, when Jumu'ah is enabled, the Dhuhr row becomes a highlighted **Friday** row whose main time is the Khutbah start and whose bracket is the Jumu'ah Iqama; the same replacement is used in the status-bar tooltip and the calendar detail.
+The prayer-times modal renders one `<table class="salah-schedule-table">` rather than one grid per row. Each row has four cells: prayer name (`<th scope="row">`), colon, prayer time, and Iqama time. The prayer-time cell is right-aligned, so `4:59 am` and `12:00 pm` end at the same x position and the Iqama brackets line up. Per-row grids could not do this: each row sized its own columns independently, so variable-length clock strings shifted the brackets. Custom daily times span the prayer-time and Iqama columns with `colspan="2"`. Midnight is a normal schedule row with `[—]` in the Iqama column because it has no Iqama. On Friday, when Jumu'ah is enabled, the Dhuhr row becomes a highlighted **Jumu'ah** row whose main time is the Khutbah start and whose bracket is the Jumu'ah Iqama; the same replacement is used in the status-bar tooltip and the calendar detail.
 
 ## Time picker alignment
 

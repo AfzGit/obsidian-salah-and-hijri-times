@@ -215,7 +215,7 @@ function scheduleLines(schedule: Schedule, events: TimelineEvent[], settings: Se
     if (prayer.name === "Dhuhr" && jumuah && (jumuah.khutbah || jumuah.iqama)) {
       const khutbah = displayClock(jumuah.khutbah ?? prayer.time, use24Hour);
       const iqama = jumuah.iqama ? displayClock(jumuah.iqama, use24Hour) : "—";
-      return "Friday: " + khutbah + " [" + iqama + "]";
+      return "Jumu'ah: " + khutbah + " [" + iqama + "]";
     }
     const iqama = events.find((event) => event.kind === "iqama" && event.name === iqamaEventName(prayer.name));
     return prayerDisplayName(prayer.name) + ": " + displayClock(prayer.time, use24Hour) + " [" + (iqama ? displayClock(iqama.time, use24Hour) : "—") + "]";
@@ -730,7 +730,7 @@ class ScheduleModal extends Modal {
         // Jumu'ah replaces Dhuhr on Fridays; the khutbah is the main time and
         // the Iqama stays in the same bracket column as every other row.
         const row = body.createEl("tr", { cls: "salah-schedule-row salah-schedule-friday" });
-        const label = row.createEl("th", { cls: "salah-schedule-name salah-prayer-dhuhr", text: "Friday" });
+        const label = row.createEl("th", { cls: "salah-schedule-name salah-prayer-dhuhr", text: "Jumu'ah" });
         label.setAttr("scope", "row");
         row.createEl("td", { cls: "salah-schedule-colon", text: ":" });
         row.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(jumuah.khutbah ?? prayer.time, use24Hour) });

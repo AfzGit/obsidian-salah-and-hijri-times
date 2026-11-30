@@ -98,68 +98,6 @@ export const DEFAULT_HIGHLIGHT_COLORS: Record<string, string> = {
   "weekday-6": "#cba6f7",
 };
 
-export interface ColorPreset {
-  label: string;
-  colors: Record<string, string>;
-}
-
-/** Optional starting palettes; applying one replaces only the highlight colours. */
-export const COLOR_PRESETS: Record<string, ColorPreset> = {
-  catppuccin: { label: "Catppuccin", colors: { ...DEFAULT_HIGHLIGHT_COLORS } },
-  dracula: {
-    label: "Dracula",
-    colors: {
-      "tasu-a": "#8be9fd",
-      ashura: "#bd93f9",
-      ramadan: "#8be9fd",
-      "last-ten": "#6272a4",
-      "eid-fitr-potential": "#f1fa8c",
-      "eid-fitr": "#50fa7b",
-      "holy-month": "#ff79c6",
-      "dhul-hijjah": "#ffb86c",
-      arafah: "#ff5555",
-      "eid-adha": "#50fa7b",
-      tashreeq: "#f8f8f2",
-      jummah: "#ffb86c",
-      weekly: "#50fa7b",
-      monthly: "#bd93f9",
-      "weekday-0": "#f1fa8c",
-      "weekday-1": "#50fa7b",
-      "weekday-2": "#8be9fd",
-      "weekday-3": "#bd93f9",
-      "weekday-4": "#8be9fd",
-      "weekday-5": "#ffb86c",
-      "weekday-6": "#ff79c6",
-    },
-  },
-  nord: {
-    label: "Nord",
-    colors: {
-      "tasu-a": "#88c0d0",
-      ashura: "#b48ead",
-      ramadan: "#81a1c1",
-      "last-ten": "#5e81ac",
-      "eid-fitr-potential": "#ebcb8b",
-      "eid-fitr": "#a3be8c",
-      "holy-month": "#b48ead",
-      "dhul-hijjah": "#d08770",
-      arafah: "#bf616a",
-      "eid-adha": "#a3be8c",
-      tashreeq: "#d8dee9",
-      jummah: "#d08770",
-      weekly: "#a3be8c",
-      monthly: "#b48ead",
-      "weekday-0": "#ebcb8b",
-      "weekday-1": "#a3be8c",
-      "weekday-2": "#88c0d0",
-      "weekday-3": "#81a1c1",
-      "weekday-4": "#88c0d0",
-      "weekday-5": "#d08770",
-      "weekday-6": "#b48ead",
-    },
-  },
-};
-
 export interface CalendarHighlight {
   id: string;
   label: string;
