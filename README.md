@@ -36,7 +36,7 @@ An Obsidian plugin built for daily prayer times, Iqama, Hijri dates, calendar, a
 - **Set Hijri offset**: add or subtract days from the calculated Hijri date.
 - **Update Iqama times**: edit all Iqama rules, Jumu'ah support, Khutbah, and Jumu'ah Iqama in one modal.
 - **Display prayer times**: open today's schedule.
-- **Open prayer calendar**: browse Hijri- or Gregorian-month calendar views and view a selected day's prayer times.
+- **Open Calendar**: browse Hijri- or Gregorian-month calendar views and view a selected day's prayer times.
 - **Toggle status bar visibility**: show or hide the status bar item.
 
 Right-clicking the status bar countdown opens a menu with **Update Iqama times**, **Set Hijri offset**, **View calendar**, and **Display prayer times**. The menu executes the commands above rather than duplicating their logic. The prayer-times modal shows the same **Update Iqama times**, **Set Hijri offset**, and **View calendar** actions as buttons.

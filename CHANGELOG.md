@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- Renamed the **Open prayer calendar** command to **Open Calendar**.
+
 ## 1.1.1
 
 - Replaced `Object.fromEntries()` when building the default special-event map with an explicitly typed loop, clearing the community review's unsafe-assignment and unsafe-call warnings.

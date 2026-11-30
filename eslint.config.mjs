@@ -69,6 +69,9 @@ export default defineConfig([
             "Mon",
             "Thu",
           ],
+          // "Calendar" is skipped so the Open Calendar command keeps its
+          // requested capital C without forcing that casing on generic text.
+          ignoreWords: ["Calendar"],
           enforceCamelCaseLower: true,
         },
       ],

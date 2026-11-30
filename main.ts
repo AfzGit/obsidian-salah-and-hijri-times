@@ -371,7 +371,7 @@ export default class SalahPlugin extends Plugin {
     this.addCommand({ id: "display-prayer-times", name: "Display prayer times", icon: "list", callback: () => this.openSchedule() });
     this.addCommand({
       id: "open-prayer-calendar",
-      name: "Open prayer calendar",
+      name: "Open Calendar",
       icon: "calendar-days",
       callback: () => new PrayerCalendarModal(
         this.app,
@@ -1529,7 +1529,7 @@ class SalahSettingsTab extends PluginSettingTab {
     new Setting(container).setName("Calendar").setHeading();
     new Setting(container)
       .setName("Default calendar month style")
-      .setDesc("Default month style for the prayer calendar.")
+      .setDesc("Default month style for the calendar.")
       .addDropdown((dropdown) => dropdown
         .addOption("hijri", "Hijri months")
         .addOption("gregorian", "Gregorian months")
