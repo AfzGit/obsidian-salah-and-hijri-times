@@ -83,6 +83,18 @@ type NumericSettingKey =
   | "iqamaReminderMinutes";
 type ColorSettingKey = "countdownRedColor" | "countdownOrangeColor" | "countdownNormalColor";
 
+type SettingsTabId = "location" | "prayer" | "calendar" | "iqama" | "status" | "notifications" | "other";
+
+const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string }> = [
+  { id: "location", label: "Location" },
+  { id: "prayer", label: "Prayer times" },
+  { id: "calendar", label: "Calendar" },
+  { id: "iqama", label: "Iqama and times" },
+  { id: "status", label: "Status bar" },
+  { id: "notifications", label: "Notifications" },
+  { id: "other", label: "Other" },
+];
+
 /**
  * Persisted settings defaults.
  *
@@ -1321,18 +1333,15 @@ class TimePickerModal extends Modal {
  * settings pane from jumping to the top during those rebuilds.
  */
 class SalahSettingsTab extends PluginSettingTab {
+  private activeTab: SettingsTabId = "location";
+
   constructor(app: App, private readonly plugin: SalahPlugin) {
     super(app, plugin);
   }
 
-  /** Re-render the tab but restore the vertical tab's scroll offset on the next frame. */
+  /** Re-render the active tab without changing the selected tab or scroll offset. */
   refreshAtCurrentScroll(): void {
-    const pane = this.containerEl.closest<HTMLElement>(".vertical-tab-content");
-    const top = pane?.scrollTop ?? 0;
-    this.renderSettings();
-    window.requestAnimationFrame(() => {
-      if (pane) pane.scrollTop = top;
-    });
+    this.renderSettings(false);
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
@@ -1346,15 +1355,65 @@ class SalahSettingsTab extends PluginSettingTab {
     this.renderSettings();
   }
 
-  private renderSettings(): void {
+  private renderSettings(resetScroll = false): void {
+    const pane = this.containerEl.closest<HTMLElement>(".vertical-tab-content");
+    const top = resetScroll ? 0 : pane?.scrollTop ?? 0;
     const container = this.containerEl;
     container.empty();
-    new Setting(container).setName("Location").setHeading();
+    const layout = container.createDiv({ cls: "salah-settings-layout" });
+    const tabs = layout.createDiv({ cls: "salah-settings-tabs", attr: { role: "tablist" } });
+    for (const tab of SETTINGS_TABS) {
+      const selected = this.activeTab === tab.id;
+      const button = tabs.createEl("button", {
+        cls: "salah-settings-tab",
+        attr: { type: "button", role: "tab", "aria-selected": String(selected) },
+      });
+      button.createSpan({ text: tab.label });
+      button.toggleClass("is-active", selected);
+      button.addEventListener("click", () => {
+        if (this.activeTab === tab.id) return;
+        this.activeTab = tab.id;
+        this.renderSettings(true);
+      });
+    }
+
+    const panel = layout.createDiv({ cls: "salah-settings-panel", attr: { role: "tabpanel" } });
+    switch (this.activeTab) {
+      case "location":
+        this.renderLocationSettings(panel);
+        break;
+      case "prayer":
+        this.renderPrayerSettings(panel);
+        break;
+      case "calendar":
+        this.renderCalendarSettings(panel);
+        break;
+      case "iqama":
+        this.addCustomTimes(panel);
+        this.addIqamaSettings(panel);
+        break;
+      case "status":
+        this.renderStatusBarSettings(panel);
+        break;
+      case "notifications":
+        this.renderNotificationSettings(panel);
+        break;
+      case "other":
+        this.renderOtherSettings(panel);
+        break;
+    }
+
+    window.requestAnimationFrame(() => {
+      if (pane) pane.scrollTop = top;
+    });
+  }
+
+  private renderLocationSettings(container: HTMLElement): void {
     let latitude = this.plugin.settings.coordinates?.latitude ?? 0;
     let longitude = this.plugin.settings.coordinates?.longitude ?? 0;
     let locationName = this.plugin.settings.locationName;
     new Setting(container)
-      .setName("Location")
+      .setName("Current location")
       .setDesc(`${locationName || "No location detected yet."}; detect, search, or save coordinates below.`)
       .addButton((button) => button.setButtonText("Detect location").onClick(() => {
         void this.plugin.detectAgain(false).then(() => this.refreshAtCurrentScroll());
@@ -1387,7 +1446,9 @@ class SalahSettingsTab extends PluginSettingTab {
       .addText((text) => text.setValue(locationName).onChange((value) => {
         locationName = value;
       }));
+  }
 
+  private renderPrayerSettings(container: HTMLElement): void {
     new Setting(container).setName("Prayer times and Hijri date").setHeading();
     new Setting(container)
       .setName("Calculation method")
@@ -1457,6 +1518,10 @@ class SalahSettingsTab extends PluginSettingTab {
           this.plugin.settings.hijriRollover = value as Settings["hijriRollover"];
           void this.plugin.saveAndRefresh();
         }));
+  }
+
+  private renderCalendarSettings(container: HTMLElement): void {
+    new Setting(container).setName("Calendar").setHeading();
     new Setting(container)
       .setName("Default calendar month style")
       .setDesc("Default month style for the prayer calendar.")
@@ -1472,7 +1537,9 @@ class SalahSettingsTab extends PluginSettingTab {
       .setName("Calendar highlights")
       .setDesc("Choose special Islamic days, fasting days, Jumu'ah, individual weekdays, and colours.")
       .addButton((button) => button.setButtonText("Configure highlights…").onClick(() => this.openCalendarHighlights()));
+  }
 
+  private renderStatusBarSettings(container: HTMLElement): void {
     new Setting(container).setName("Status bar").setHeading();
     new Setting(container)
       .setName("Show status bar item")
@@ -1518,7 +1585,9 @@ class SalahSettingsTab extends PluginSettingTab {
         this.plugin.settings.countdownNormalUsesTheme = value;
         void this.plugin.persistSettings();
       }));
+  }
 
+  private renderNotificationSettings(container: HTMLElement): void {
     new Setting(container).setName("Notifications").setHeading();
     new Setting(container)
       .setName("Prayer time notifications")
@@ -1562,10 +1631,9 @@ class SalahSettingsTab extends PluginSettingTab {
       .setDesc("Minutes before Iqama; 0 disables.")
       .addText((text) => text.setPlaceholder("0").setValue(String(this.plugin.settings.iqamaReminderMinutes)).onChange((value) =>
         this.updateMinutes(value, "iqamaReminderMinutes")));
+  }
 
-    this.addCustomTimes(container);
-    this.addIqamaSettings(container);
-
+  private renderOtherSettings(container: HTMLElement): void {
     new Setting(container).setName("Other").setHeading();
     new Setting(container)
       .setName("Refresh interval (minutes)")

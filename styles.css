@@ -7,6 +7,16 @@
 .salah-template-setting{display:block;}
 .salah-template-setting .setting-item-control{display:block;width:100%;max-width:none;margin-top:.5em;}
 .salah-template-input{display:block;width:100%;min-height:7em;resize:vertical;font-family:var(--font-monospace);}
+
+/* Settings tabs: a stacked flex column beside the active panel. */
+.salah-settings-layout{display:flex;align-items:flex-start;gap:var(--size-4-4);}
+.salah-settings-tabs{display:flex;flex-direction:column;flex:0 0 10.5rem;gap:var(--size-4-1);}
+.salah-settings-tab{display:flex;align-items:center;width:100%;padding:.55rem .75rem;border:1px solid transparent;border-radius:var(--radius-m);background:transparent;color:var(--text-muted);font-size:var(--font-ui-small);text-align:left;cursor:pointer;}
+.salah-settings-tab:hover{background:var(--background-modifier-hover);color:var(--text-normal);}
+.salah-settings-tab.is-active{background:var(--background-modifier-hover);border-color:var(--background-modifier-border);color:var(--text-normal);font-weight:var(--font-semibold);}
+.salah-settings-tab:focus-visible{outline:2px solid var(--interactive-accent);}
+.salah-settings-panel{flex:1 1 auto;min-width:0;max-width:42rem;}
+@media(max-width:720px){.salah-settings-layout{flex-direction:column;gap:var(--size-4-2);}.salah-settings-tabs{flex-direction:row;flex-wrap:wrap;flex-basis:auto;width:100%;}.salah-settings-tab{width:auto;}}
 .salah-time-picker{display:flex;gap:var(--size-4-2);align-items:center;margin:1em 0;}
 .salah-time-picker select{min-width:5em;padding:var(--size-4-1);}
 

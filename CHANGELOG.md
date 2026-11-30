@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reorganized plugin settings into stacked flex tabs and preserve the active tab and scroll position when a setting changes.
 - Added a **Detect current location by IP** command.
 - Converted the settings-page Iqama section to the same fixed-layout table used by **Update Iqama times**, including the Jumu'ah separator and rows.
 - Fixed the calendar's Hijri labels to use civil midnight only; the daily schedule's sunset rollover no longer shifts the calendar by a day after Maghrib.

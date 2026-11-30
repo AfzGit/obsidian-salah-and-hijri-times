@@ -40,6 +40,10 @@ An Obsidian plugin built for daily prayer times, Iqama, Hijri dates, calendar, a
 
 Right-clicking the status bar countdown opens a menu with **Update Iqama times**, **Set Hijri offset**, **View calendar**, and **Display prayer times**. The menu executes the commands above rather than duplicating their logic. The prayer-times modal shows the same **Update Iqama times**, **Set Hijri offset**, and **View calendar** actions as buttons.
 
+## Settings
+
+Plugin settings are organized into stacked flex tabs: **Location**, **Prayer times**, **Calendar**, **Iqama and times**, **Status bar**, **Notifications**, and **Other**. Changing a setting keeps the selected tab and scroll position, so the view does not jump back to the top or the first tab.
+
 ## Location
 
 On first launch, the plugin detects an approximate location from the public IP address. It tries `ipwho.is` first and falls back to `ipapi.co`, with a 10-second budget per provider so a stalled request cannot block startup. Responses are validated: missing, null, out-of-range, and placeholder `0,0` coordinates are rejected. IP detection is coarse and can reflect a VPN or ISP egress point, so review the result in settings and set a location manually when accuracy matters.
