@@ -28,7 +28,6 @@
 .salah-button-with-icon{display:inline-flex;align-items:center;gap:.4rem;}
 .salah-button-icon{display:inline-flex;align-items:center;color:inherit;}
 .salah-button-icon .svg-icon{width:1em;height:1em;}
-.salah-status-icon{color:inherit;margin-right:.35rem;}
 .salah-settings-tab .salah-inline-icon,.salah-calendar-navigation button .salah-inline-icon{color:inherit;}
 .salah-location-suggestion{display:flex;align-items:flex-start;gap:.5rem;}
 .salah-location-suggestion .salah-inline-icon{margin-top:.1rem;}

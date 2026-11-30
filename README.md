@@ -25,7 +25,7 @@ An Obsidian plugin built for daily prayer times, Iqama, Hijri dates, calendar, a
 - Jump up to 12 months in either direction from the calendar dropdown, and see the current month's special events in the legend.
 - Get a once-per-day notice for enabled Islamic calendar events, plus a once-per-month reminder to check the Hijri offset against the local moon sighting.
 - Configure prayer calculations, Hijri offset and rollover, Iqama and Jumu'ah rules, calendar highlights, custom daily times, countdown colors, and notifications.
-- Lucide SVG icons clarify commands, the status bar, settings tabs, modal headings, action buttons, and location results.
+- Lucide SVG icons clarify commands, settings tabs, modal headings, action buttons, calendar navigation, and location results.
 - Search for a location or use approximate IP location detection from a command, the settings tab, or first launch.
 
 ## Commands

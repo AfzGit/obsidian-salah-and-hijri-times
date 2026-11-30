@@ -284,7 +284,6 @@ export default class SalahPlugin extends Plugin {
   settings: Settings = DEFAULTS;
   schedule: Schedule | null = null;
   private statusBar: HTMLElement | null = null;
-  private statusBarText: HTMLElement | null = null;
   private minuteTimer = 0;
   private refreshTimer = 0;
   private scheduleRefreshSequence = 0;
@@ -344,8 +343,6 @@ export default class SalahPlugin extends Plugin {
 
     this.statusBar = this.addStatusBarItem();
     this.statusBar.addClass("salah-hijri-status");
-    addInlineIcon(this.statusBar, "clock").addClass("salah-status-icon");
-    this.statusBarText = this.statusBar.createSpan();
     // Obsidian's `onClickEvent()` binds BOTH "click" and "auxclick". A right
     // click is an auxclick, so without the button guard it would open the
     // schedule modal before "contextmenu" fires, hiding the status bar and
@@ -683,7 +680,7 @@ export default class SalahPlugin extends Plugin {
   renderStatus(): void {
     if (!this.statusBar) return;
     if (!this.schedule) {
-      (this.statusBarText ?? this.statusBar).setText("Salah: set location");
+      this.statusBar.setText("Salah: set location");
       return;
     }
     const events = buildConfiguredEvents(this.schedule, this.settings);
@@ -694,7 +691,7 @@ export default class SalahPlugin extends Plugin {
     let color = this.settings.countdownNormalUsesTheme ? "" : this.settings.countdownNormalColor;
     if (minutesLeft <= this.settings.countdownRedMinutes) color = this.settings.countdownRedColor;
     else if (minutesLeft < this.settings.countdownNormalMinutes) color = this.settings.countdownOrangeColor;
-    renderStatusTemplate(this.statusBarText ?? this.statusBar, template, next, this.schedule, color, this.settings.use24HourTime);
+    renderStatusTemplate(this.statusBar, template, next, this.schedule, color, this.settings.use24HourTime);
     this.statusBar.title = scheduleLines(this.schedule, events, this.settings).join("\n");
   }
 
