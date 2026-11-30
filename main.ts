@@ -1377,6 +1377,7 @@ class SalahSettingsTab extends PluginSettingTab {
       });
     }
 
+    layout.createEl("hr", { cls: "salah-settings-divider" });
     const panel = layout.createDiv({ cls: "salah-settings-panel", attr: { role: "tabpanel" } });
     switch (this.activeTab) {
       case "location":

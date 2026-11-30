@@ -42,7 +42,7 @@ Right-clicking the status bar countdown opens a menu with **Update Iqama times**
 
 ## Settings
 
-Plugin settings are organized into a top-aligned flex tab bar that wraps onto additional rows as needed: **Location**, **Prayer times**, **Calendar**, **Iqama and times**, **Status bar**, **Notifications**, and **Other**. Changing a setting keeps the selected tab and scroll position, so the view does not jump back to the top or the first tab.
+Plugin settings are organized into a top-aligned flex tab bar that wraps onto additional rows as needed: **Location**, **Prayer times**, **Calendar**, **Iqama and times**, **Status bar**, **Notifications**, and **Other**, with a divider below the tabs. Changing a setting keeps the selected tab and scroll position, so the view does not jump back to the top or the first tab.
 
 ## Location
 
