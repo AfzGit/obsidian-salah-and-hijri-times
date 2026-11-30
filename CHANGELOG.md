@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Replaced `Object.fromEntries()` when building the default special-event map with an explicitly typed loop, clearing the community review's unsafe-assignment and unsafe-call warnings.
+
 ## 1.1.0
 
 - Added Lucide SVG icons across commands, settings tabs, modal headings, action buttons, calendar navigation, and location results.

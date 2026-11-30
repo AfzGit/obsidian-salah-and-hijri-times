@@ -104,9 +104,10 @@ const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string; icon: IconName }>
  * Adding a new nested setting requires touching both places; otherwise saved
  * data can end up with a partially populated object.
  */
-const DEFAULT_SPECIAL_EVENTS: Record<string, boolean> = Object.fromEntries(
-  SPECIAL_HIGHLIGHT_OPTIONS.map(option => [option.id, true]),
-);
+const DEFAULT_SPECIAL_EVENTS: Record<string, boolean> = {};
+for (const option of SPECIAL_HIGHLIGHT_OPTIONS) {
+  DEFAULT_SPECIAL_EVENTS[option.id] = true;
+}
 
 const DEFAULTS: Settings = {
   coordinates: null,
