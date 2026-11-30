@@ -44,6 +44,7 @@ export default defineConfig([
             "Jumu'ah",
             "Khutbah",
             "Islamic",
+            "Holy Month",
             "Ramadan",
             "Ashura",
             "Tasu'a",
