@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Lucide SVG icons across commands, the status bar, settings tabs, modal headings, action buttons, calendar navigation, and location results.
 - Reorganized plugin settings into a top-aligned wrapping flex tab bar with a divider below it, and preserve the active tab and scroll position when a setting changes.
 - Added a **Detect current location by IP** command.
 - Converted the settings-page Iqama section to the same fixed-layout table used by **Update Iqama times**, including the Jumu'ah separator and rows.

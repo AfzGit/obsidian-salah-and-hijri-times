@@ -1,4 +1,5 @@
 import { App, Modal, Setting } from "obsidian";
+import { addButtonIcon, createIconHeading } from "./ui-icons";
 import type { CalendarHighlightSettings } from "./types";
 import {
   DEFAULT_HIGHLIGHT_COLORS,
@@ -36,7 +37,7 @@ export class CalendarHighlightsModal extends Modal {
 
   private render(): void {
     this.contentEl.empty();
-    this.contentEl.createEl("h2", { text: "Calendar highlights" });
+    createIconHeading(this.contentEl, "palette", "Calendar highlights");
     this.contentEl.createEl("p", { text: "Choose which days to highlight and the colour used in the calendar." });
 
     const scroll = this.contentEl.createDiv({ cls: "salah-highlight-scroll" });
@@ -73,11 +74,11 @@ export class CalendarHighlightsModal extends Modal {
     });
 
     new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText("Save").setCta().onClick(() => {
+      .addButton((button) => addButtonIcon(button.setButtonText("Save").setCta(), "save").onClick(() => {
         this.onSave(this.updated);
         this.close();
       }))
-      .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+      .addButton((button) => addButtonIcon(button.setButtonText("Cancel"), "x").onClick(() => this.close()));
   }
 
   /** One toggle with its colour picker immediately beside it. */

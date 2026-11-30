@@ -15,6 +15,7 @@ import {
 } from "./islamic-events";
 import type { CalendarHighlight, HijriDateRef } from "./islamic-events";
 import { resolveJumuahTimes } from "./jumuah";
+import { addInlineIcon } from "./ui-icons";
 
 type CalendarMode = "hijri" | "gregorian";
 type CalendarResponse = { code: number; data: CalendarApiDate[] };
@@ -172,7 +173,8 @@ export class PrayerCalendarModal extends Modal {
     // twelve months either way and re-centre after each jump, so the current
     // month is always "0".
     const navigation = controls.createDiv({ cls: "salah-calendar-navigation" });
-    const previous = navigation.createEl("button", { text: "‹", attr: { "aria-label": "Previous month" } });
+    const previous = navigation.createEl("button", { attr: { "aria-label": "Previous month" } });
+    addInlineIcon(previous, "chevron-left");
     const monthSelect = new DropdownComponent(navigation);
     monthSelect.selectEl.addClass("salah-calendar-month-select");
     for (let amount = -12; amount <= 12; amount++) {
@@ -185,7 +187,8 @@ export class PrayerCalendarModal extends Modal {
       this.shiftMonth(amount);
       void this.render();
     });
-    const next = navigation.createEl("button", { text: "›", attr: { "aria-label": "Next month" } });
+    const next = navigation.createEl("button", { attr: { "aria-label": "Next month" } });
+    addInlineIcon(next, "chevron-right");
     previous.addEventListener("click", () => { this.shiftMonth(-1); void this.render(); });
     next.addEventListener("click", () => { this.shiftMonth(1); void this.render(); });
 
@@ -672,10 +675,9 @@ export class PrayerCalendarModal extends Modal {
   private renderDetails(entry: CalendarEntry, detail: HTMLElement) {
     detail.empty();
     const heading = detail.createEl("h3");
-    heading.createSpan({
-      cls: "salah-calendar-detail-date",
-      text: `${entry.api.date.gregorian.weekday.en}, ${entry.api.date.gregorian.date} · ${entry.hijriDay} ${HIJRI_MONTH_NAMES[entry.hijriMonth - 1]} ${entry.hijriYear}`,
-    });
+    const dateLabel = heading.createSpan({ cls: "salah-calendar-detail-date" });
+    addInlineIcon(dateLabel, "calendar-days");
+    dateLabel.createSpan({ text: `${entry.api.date.gregorian.weekday.en}, ${entry.api.date.gregorian.date} · ${entry.hijriDay} ${HIJRI_MONTH_NAMES[entry.hijriMonth - 1]} ${entry.hijriYear}` });
     const eventNames = Array.from(new Set(specialDaysForDay(entry.hijriDay, entry.hijriMonth).map(day => day.name)));
     if (eventNames.length) {
       const label = eventNames.join(" · ");

@@ -25,7 +25,7 @@ import {
   Setting,
   TextComponent,
 } from "obsidian";
-import type { SettingDefinitionItem } from "obsidian";
+import type { IconName, SettingDefinitionItem } from "obsidian";
 import type {
   EventNotificationRule,
   IqamaRule,
@@ -45,6 +45,7 @@ import { loadSchedule } from "./src/prayer-times";
 import { buildConfiguredEvents } from "./src/schedule-events";
 import { renderStatusTemplate } from "./src/status-template";
 import { clock, formatTime, nextEvent, parseTime } from "./src/time";
+import { addButtonIcon, addInlineIcon, createIconHeading } from "./src/ui-icons";
 import { jumuahRuleForSelection, jumuahRuleSelection, resolveJumuahTimes } from "./src/jumuah";
 import {
   DEFAULT_HIGHLIGHT_COLORS,
@@ -85,14 +86,14 @@ type ColorSettingKey = "countdownRedColor" | "countdownOrangeColor" | "countdown
 
 type SettingsTabId = "location" | "prayer" | "calendar" | "iqama" | "status" | "notifications" | "other";
 
-const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string }> = [
-  { id: "location", label: "Location" },
-  { id: "prayer", label: "Prayer times" },
-  { id: "calendar", label: "Calendar" },
-  { id: "iqama", label: "Iqama and times" },
-  { id: "status", label: "Status bar" },
-  { id: "notifications", label: "Notifications" },
-  { id: "other", label: "Other" },
+const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string; icon: IconName }> = [
+  { id: "location", label: "Location", icon: "map-pin" },
+  { id: "prayer", label: "Prayer times", icon: "clock" },
+  { id: "calendar", label: "Calendar", icon: "calendar-days" },
+  { id: "iqama", label: "Iqama and times", icon: "alarm-clock" },
+  { id: "status", label: "Status bar", icon: "panel-bottom" },
+  { id: "notifications", label: "Notifications", icon: "bell" },
+  { id: "other", label: "Other", icon: "settings-2" },
 ];
 
 /**
@@ -283,6 +284,7 @@ export default class SalahPlugin extends Plugin {
   settings: Settings = DEFAULTS;
   schedule: Schedule | null = null;
   private statusBar: HTMLElement | null = null;
+  private statusBarText: HTMLElement | null = null;
   private minuteTimer = 0;
   private refreshTimer = 0;
   private scheduleRefreshSequence = 0;
@@ -342,6 +344,8 @@ export default class SalahPlugin extends Plugin {
 
     this.statusBar = this.addStatusBarItem();
     this.statusBar.addClass("salah-hijri-status");
+    addInlineIcon(this.statusBar, "clock").addClass("salah-status-icon");
+    this.statusBarText = this.statusBar.createSpan();
     // Obsidian's `onClickEvent()` binds BOTH "click" and "auxclick". A right
     // click is an auxclick, so without the button guard it would open the
     // schedule modal before "contextmenu" fires, hiding the status bar and
@@ -361,15 +365,16 @@ export default class SalahPlugin extends Plugin {
     this.applyStatusBarVisibility();
     this.addSettingTab(new SalahSettingsTab(this.app, this));
 
-    this.addCommand({ id: "set-manual-location", name: "Set manual location", callback: () => this.openLocationPicker() });
-    this.addCommand({ id: "detect-location", name: "Detect current location by IP", callback: () => void this.detectAgain(true) });
-    this.addCommand({ id: "refresh-all-times", name: "Refresh all prayer and Hijri times now", callback: () => void this.refreshNow() });
-    this.addCommand({ id: "set-hijri-offset", name: "Set Hijri offset", callback: () => this.openHijriOffsetEditor() });
-    this.addCommand({ id: "edit-iqama-times", name: "Update Iqama times", callback: () => this.openIqamaEditor() });
-    this.addCommand({ id: "display-prayer-times", name: "Display prayer times", callback: () => this.openSchedule() });
+    this.addCommand({ id: "set-manual-location", name: "Set manual location", icon: "map-pin", callback: () => this.openLocationPicker() });
+    this.addCommand({ id: "detect-location", name: "Detect current location by IP", icon: "locate-fixed", callback: () => void this.detectAgain(true) });
+    this.addCommand({ id: "refresh-all-times", name: "Refresh all prayer and Hijri times now", icon: "refresh-cw", callback: () => void this.refreshNow() });
+    this.addCommand({ id: "set-hijri-offset", name: "Set Hijri offset", icon: "calendar-plus", callback: () => this.openHijriOffsetEditor() });
+    this.addCommand({ id: "edit-iqama-times", name: "Update Iqama times", icon: "clock", callback: () => this.openIqamaEditor() });
+    this.addCommand({ id: "display-prayer-times", name: "Display prayer times", icon: "list", callback: () => this.openSchedule() });
     this.addCommand({
       id: "open-prayer-calendar",
       name: "Open prayer calendar",
+      icon: "calendar-days",
       callback: () => new PrayerCalendarModal(
         this.app,
         this.settings,
@@ -380,6 +385,7 @@ export default class SalahPlugin extends Plugin {
     this.addCommand({
       id: "toggle-status-bar-visibility",
       name: "Toggle status bar visibility",
+      icon: "panel-bottom",
       callback: () => {
         this.settings.statusBarVisible = !this.settings.statusBarVisible;
         this.applyStatusBarVisibility();
@@ -614,15 +620,15 @@ export default class SalahPlugin extends Plugin {
     const noticeContent = legacy.messageEl ?? legacy.noticeEl;
     noticeContent.addClass("salah-month-reminder");
     const actions = noticeContent.createDiv({ cls: "salah-month-reminder-actions" });
-    new ButtonComponent(actions).setButtonText("Yes").onClick(() => {
+    addButtonIcon(new ButtonComponent(actions).setButtonText("Yes"), "check").onClick(() => {
       new Notice("Acknowledged.", 10_000);
       notice.hide();
     });
-    new ButtonComponent(actions).setButtonText("No, update now").onClick(() => {
+    addButtonIcon(new ButtonComponent(actions).setButtonText("No, update now"), "pencil").onClick(() => {
       notice.hide();
       this.openHijriOffsetEditor();
     });
-    new ButtonComponent(actions).setButtonText("Don't remind me").onClick(() => {
+    addButtonIcon(new ButtonComponent(actions).setButtonText("Don't remind me"), "bell-off").onClick(() => {
       this.settings.newHijriMonthReminder = false;
       void this.persistSettings().then(() => new Notice("You can toggle this back on in the settings.", 10_000));
       notice.hide();
@@ -677,7 +683,7 @@ export default class SalahPlugin extends Plugin {
   renderStatus(): void {
     if (!this.statusBar) return;
     if (!this.schedule) {
-      this.statusBar.setText("Salah: set location");
+      (this.statusBarText ?? this.statusBar).setText("Salah: set location");
       return;
     }
     const events = buildConfiguredEvents(this.schedule, this.settings);
@@ -688,7 +694,7 @@ export default class SalahPlugin extends Plugin {
     let color = this.settings.countdownNormalUsesTheme ? "" : this.settings.countdownNormalColor;
     if (minutesLeft <= this.settings.countdownRedMinutes) color = this.settings.countdownRedColor;
     else if (minutesLeft < this.settings.countdownNormalMinutes) color = this.settings.countdownOrangeColor;
-    renderStatusTemplate(this.statusBar, template, next, this.schedule, color, this.settings.use24HourTime);
+    renderStatusTemplate(this.statusBarText ?? this.statusBar, template, next, this.schedule, color, this.settings.use24HourTime);
     this.statusBar.title = scheduleLines(this.schedule, events, this.settings).join("\n");
   }
 
@@ -749,7 +755,7 @@ class ScheduleModal extends Modal {
 
   onOpen(): void {
     this.contentEl.addClass("salah-schedule-modal");
-    this.contentEl.createEl("h2", { text: "Prayer times" });
+    createIconHeading(this.contentEl, "clock", "Prayer times");
     // A real table (not per-row grids) keeps the Iqama brackets aligned: the
     // prayer-time column is right-aligned, so short times like "4:59 am" and
     // long ones like "12:00 pm" end at the same x position. Grid rows sized to
@@ -805,12 +811,11 @@ class ScheduleModal extends Modal {
     // command modal stacks over this one, the same way the time picker stacks
     // over the Iqama editor.
     const actions = this.contentEl.createDiv({ cls: "salah-schedule-actions" });
-    // No `setIcon()` here: ButtonComponent.setIcon() empties the button, which
-    // would wipe the label set by `setButtonText()`. Text-only keeps both
-    // actions readable in every theme.
-    new ButtonComponent(actions).setButtonText("Update Iqama times").onClick(() => this.executeCommand("edit-iqama-times"));
-    new ButtonComponent(actions).setButtonText("Set Hijri offset").onClick(() => this.executeCommand("set-hijri-offset"));
-    new ButtonComponent(actions).setButtonText("View calendar").onClick(() => this.executeCommand("open-prayer-calendar"));
+    // Add icons with `addButtonIcon()` rather than `ButtonComponent.setIcon()`;
+    // that method empties the button and would erase the label.
+    addButtonIcon(new ButtonComponent(actions).setButtonText("Update Iqama times"), "clock").onClick(() => this.executeCommand("edit-iqama-times"));
+    addButtonIcon(new ButtonComponent(actions).setButtonText("Set Hijri offset"), "calendar-plus").onClick(() => this.executeCommand("set-hijri-offset"));
+    addButtonIcon(new ButtonComponent(actions).setButtonText("View calendar"), "calendar-days").onClick(() => this.executeCommand("open-prayer-calendar"));
   }
 }
 
@@ -829,7 +834,7 @@ class HijriOffsetModal extends Modal {
   }
 
   onOpen(): void {
-    this.contentEl.createEl("h2", { text: "Set Hijri offset" });
+    createIconHeading(this.contentEl, "calendar-plus", "Set Hijri offset");
     this.contentEl.createEl("p", { text: "Enter a number of days to add to or subtract from the calculated Hijri date." });
     const state: { input: HTMLInputElement | null } = { input: null };
     new Setting(this.contentEl).setName("Offset (days)").addText((text) => {
@@ -841,7 +846,7 @@ class HijriOffsetModal extends Modal {
       state.input.step = "1";
     });
     new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText("Save").setCta().onClick(() => {
+      .addButton((button) => addButtonIcon(button.setButtonText("Save").setCta(), "check").onClick(() => {
         const offset = Number(state.input?.value);
         if (!Number.isInteger(offset) || Math.abs(offset) > 30) {
           new Notice("Enter a whole number from -30 to 30.", 10_000);
@@ -850,7 +855,7 @@ class HijriOffsetModal extends Modal {
         this.onSave(offset);
         this.close();
       }))
-      .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+      .addButton((button) => addButtonIcon(button.setButtonText("Cancel"), "x").onClick(() => this.close()));
   }
 }
 
@@ -892,12 +897,12 @@ function addTimeRuleControls(
     const minutes = Number(value);
     if (value.trim() && Number.isInteger(minutes)) onChange({ mode: "offset", minutes });
   }).inputEl;
-  new ButtonComponent(buttons).setButtonText("−").setTooltip("Decrease offset by one minute").onClick(() => {
+  new ButtonComponent(buttons).setIcon("minus").setTooltip("Decrease offset by one minute").onClick(() => {
     const minutes = Math.trunc(Number(input.value) || 0) - 1;
     onChange({ mode: "offset", minutes });
     input.value = String(minutes);
   });
-  new ButtonComponent(buttons).setButtonText("+").setTooltip("Increase offset by one minute").onClick(() => {
+  new ButtonComponent(buttons).setIcon("plus").setTooltip("Increase offset by one minute").onClick(() => {
     const minutes = Math.trunc(Number(input.value) || 0) + 1;
     onChange({ mode: "offset", minutes });
     input.value = String(minutes);
@@ -1008,11 +1013,11 @@ class IqamaEditorModal extends Modal {
 
   render(): void {
     this.contentEl.empty();
-    this.contentEl.createEl("h2", { text: "Update Iqama times" });
+    createIconHeading(this.contentEl, "alarm-clock", "Update Iqama times");
     this.contentEl.createEl("p", { text: "Set each time as disabled, a fixed time, or minutes offset from its prayer or the other Jumu'ah time." });
     new Setting(this.contentEl)
       .setName("Jumu'ah support")
-      .setDesc("Show Friday Khutbah and Jumu'ah Iqama times instead of Dhuhr. Disable this if you do not attend Jumu'ah.")
+      .setDesc("Show Friday Khutbah and Jumu'ah Iqama times alongside Dhuhr. Disable this if you do not attend Jumu'ah.")
       .addToggle((toggle) => toggle.setValue(this.workingJumuah.enabled).onChange((value) => {
         this.workingJumuah.enabled = value;
         // Rebuild after the change handler returns so the table is not rebuilt
@@ -1032,11 +1037,11 @@ class IqamaEditorModal extends Modal {
     });
 
     new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText("Save all Iqama times").setCta().onClick(() => {
+      .addButton((button) => addButtonIcon(button.setButtonText("Save all Iqama times").setCta(), "save").onClick(() => {
         this.onSave({ iqama: this.workingIqama, jumuah: this.workingJumuah });
         this.close();
       }))
-      .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+      .addButton((button) => addButtonIcon(button.setButtonText("Cancel"), "x").onClick(() => this.close()));
   }
 }
 
@@ -1059,7 +1064,7 @@ class EventNotificationModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("salah-notification-modal");
-    this.contentEl.createEl("h2", { text: "Pre-event notifications" });
+    createIconHeading(this.contentEl, "bell", "Pre-event notifications");
     this.contentEl.createEl("p", { text: "Choose which configured events notify at the scheduled time or in advance." });
     const grid = this.contentEl.createDiv({ cls: "salah-notification-grid" });
     const heading = grid.createDiv({ cls: "salah-notification-row salah-notification-heading" });
@@ -1106,14 +1111,14 @@ class EventNotificationModal extends Modal {
     }
     new Setting(this.contentEl)
       .setName("All events")
-      .addButton((button) => button.setButtonText("Enable all").onClick(() => setAllEvents(true)))
-      .addButton((button) => button.setButtonText("Disable all").onClick(() => setAllEvents(false)));
+      .addButton((button) => addButtonIcon(button.setButtonText("Enable all"), "check-check").onClick(() => setAllEvents(true)))
+      .addButton((button) => addButtonIcon(button.setButtonText("Disable all"), "x").onClick(() => setAllEvents(false)));
     new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText("Save").setCta().onClick(() => {
+      .addButton((button) => addButtonIcon(button.setButtonText("Save").setCta(), "save").onClick(() => {
         this.onSave(updated);
         this.close();
       }))
-      .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+      .addButton((button) => addButtonIcon(button.setButtonText("Cancel"), "x").onClick(() => this.close()));
   }
 
   addEventToggle(
@@ -1169,7 +1174,7 @@ class TimePickerModal extends Modal {
   onOpen(): void {
     this.modalEl.addClass("salah-time-modal");
     this.contentEl.addClass("salah-time-modal-content");
-    this.contentEl.createEl("h2", { text: "Choose time" });
+    createIconHeading(this.contentEl, "clock", "Choose time");
     const initial = parseTime(this.initial) ?? 0;
     let hour24 = Math.floor(initial / 60);
     let minute = initial % 60;
@@ -1316,11 +1321,11 @@ class TimePickerModal extends Modal {
     window.requestAnimationFrame(() => window.requestAnimationFrame(revealWheels));
     window.setTimeout(revealWheels, 120);
     new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText("Use time").setCta().onClick(() => {
+      .addButton((button) => addButtonIcon(button.setButtonText("Use time").setCta(), "check").onClick(() => {
         this.onChoose(String(hour24).padStart(2, "0") + ":" + String(minute).padStart(2, "0"));
         this.close();
       }))
-      .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()));
+      .addButton((button) => addButtonIcon(button.setButtonText("Cancel"), "x").onClick(() => this.close()));
   }
 }
 
@@ -1368,6 +1373,7 @@ class SalahSettingsTab extends PluginSettingTab {
         cls: "salah-settings-tab",
         attr: { type: "button", role: "tab", "aria-selected": String(selected) },
       });
+      addInlineIcon(button, tab.icon);
       button.createSpan({ text: tab.label });
       button.toggleClass("is-active", selected);
       button.addEventListener("click", () => {
@@ -1416,13 +1422,13 @@ class SalahSettingsTab extends PluginSettingTab {
     new Setting(container)
       .setName("Current location")
       .setDesc(`${locationName || "No location detected yet."}; detect, search, or save coordinates below.`)
-      .addButton((button) => button.setButtonText("Detect location").onClick(() => {
+      .addButton((button) => addButtonIcon(button.setButtonText("Detect location"), "locate-fixed").onClick(() => {
         void this.plugin.detectAgain(false).then(() => this.refreshAtCurrentScroll());
       }))
-      .addButton((button) => button.setButtonText("Choose location").onClick(() => {
+      .addButton((button) => addButtonIcon(button.setButtonText("Choose location"), "map-pin").onClick(() => {
         this.plugin.openLocationPicker(() => this.refreshAtCurrentScroll());
       }))
-      .addButton((button) => button.setButtonText("Save coordinates").onClick(() =>
+      .addButton((button) => addButtonIcon(button.setButtonText("Save coordinates"), "save").onClick(() =>
         void this.plugin.setLocation({ latitude, longitude }, locationName || "Manual location")));
     new Setting(container)
       .setName("Latitude")
@@ -1483,8 +1489,8 @@ class SalahSettingsTab extends PluginSettingTab {
         });
         hijriState.input = text.inputEl;
       })
-      .addButton((button) => button.setButtonText("-").setTooltip("Decrease Hijri offset by one day").onClick(() => changeHijriOffset(-1)))
-      .addButton((button) => button.setButtonText("+").setTooltip("Increase Hijri offset by one day").onClick(() => changeHijriOffset(1)));
+      .addButton((button) => button.setIcon("minus").setTooltip("Decrease Hijri offset by one day").onClick(() => changeHijriOffset(-1)))
+      .addButton((button) => button.setIcon("plus").setTooltip("Increase Hijri offset by one day").onClick(() => changeHijriOffset(1)));
 
     new Setting(container)
       .setName("Prayer time offsets (minutes)")
@@ -1537,7 +1543,7 @@ class SalahSettingsTab extends PluginSettingTab {
     new Setting(container)
       .setName("Calendar highlights")
       .setDesc("Choose special Islamic days, fasting days, Jumu'ah, individual weekdays, and colours.")
-      .addButton((button) => button.setButtonText("Configure highlights…").onClick(() => this.openCalendarHighlights()));
+      .addButton((button) => addButtonIcon(button.setButtonText("Configure highlights…"), "palette").onClick(() => this.openCalendarHighlights()));
   }
 
   private renderStatusBarSettings(container: HTMLElement): void {
@@ -1610,11 +1616,11 @@ class SalahSettingsTab extends PluginSettingTab {
         this.plugin.settings.notificationVolume = value;
         void this.plugin.persistSettings();
       }))
-      .addButton((button) => button.setButtonText("Test sound").onClick(() => this.plugin.playNotificationSound()));
+      .addButton((button) => addButtonIcon(button.setButtonText("Test sound"), "volume-2").onClick(() => this.plugin.playNotificationSound()));
     new Setting(container)
       .setName("Per-event notification settings")
       .setDesc("Choose at-time and advance alerts for each event.")
-      .addButton((button) => button.setButtonText("Configure events…").onClick(() => this.openEventNotificationSettings()));
+      .addButton((button) => addButtonIcon(button.setButtonText("Configure events…"), "bell-ring").onClick(() => this.openEventNotificationSettings()));
     new Setting(container)
       .setName("New Hijri month reminder")
       .setDesc("Ask after 3 am on the first day of a new Hijri month whether to update the Hijri offset.")
@@ -1728,7 +1734,7 @@ class SalahSettingsTab extends PluginSettingTab {
           if (input) input.value = value;
         }).open();
       }))
-      .addButton((button) => button.setButtonText("Add").onClick(() => {
+      .addButton((button) => addButtonIcon(button.setButtonText("Add"), "plus").onClick(() => {
         const cleanName = name.trim();
         if (!cleanName || parseTime(time) === null) {
           new Notice("Enter a name and a valid time in hh:mm format.", 10_000);
@@ -1742,7 +1748,7 @@ class SalahSettingsTab extends PluginSettingTab {
       new Setting(container)
         .setName(event.name)
         .setDesc(clock(event.time))
-        .addButton((button) => button.setButtonText("Remove").onClick(() => {
+        .addButton((button) => addButtonIcon(button.setButtonText("Remove"), "trash-2").onClick(() => {
           this.plugin.settings.customTimes.splice(index, 1);
           void this.plugin.persistSettings();
           this.refreshAtCurrentScroll();
@@ -1755,7 +1761,7 @@ class SalahSettingsTab extends PluginSettingTab {
     container.createEl("p", { text: "Choose a fixed time or offset; negative offsets are allowed." });
     new Setting(container)
       .setName("Jumu'ah support")
-      .setDesc("Show Friday Khutbah and Jumu'ah Iqama times instead of Dhuhr. Disable this if you do not attend Jumu'ah.")
+      .setDesc("Show Friday Khutbah and Jumu'ah Iqama times alongside Dhuhr. Disable this if you do not attend Jumu'ah.")
       .addToggle((toggle) => toggle.setValue(this.plugin.settings.jumuah.enabled).onChange((value) => {
         this.plugin.settings.jumuah.enabled = value;
         void this.plugin.persistSettings();

@@ -20,7 +20,7 @@ Pure calculations are kept independent from Obsidian APIs so they can run under 
 - `src/calendar-data.ts` validates API date records, computes fasting/Jummah markers, and derives Islamic midnight and Last Third from Maghrib/Fajr.
 - `src/prayer-times.ts` and `src/calendar.ts` make HTTP requests through Obsidian's `requestUrl()` API.
 
-`src/location.ts` uses IP geolocation only when no coordinates are saved or when the user explicitly requests detection. It tries `ipwho.is`, then `ipapi.co`, with a 10-second timeout per provider so one stalled request cannot block startup or the fallback. `parseIpLocation()` in `src/coordinates.ts` accepts numbers or numeric strings, rejects missing/null/out-of-range values, and rejects `0,0` as a provider placeholder. `src/location-picker.ts` searches Open-Meteo and ignores stale responses when a newer query has been entered.
+`src/ui-icons.ts` centralises Lucide icon insertion: text buttons receive an icon before their label without losing the text, headings get an accent icon, and inline labels such as the calendar date and status bar can use the same helper. `src/location.ts` uses IP geolocation only when no coordinates are saved or when the user explicitly requests detection. It tries `ipwho.is`, then `ipapi.co`, with a 10-second timeout per provider so one stalled request cannot block startup or the fallback. `parseIpLocation()` in `src/coordinates.ts` accepts numbers or numeric strings, rejects missing/null/out-of-range values, and rejects `0,0` as a provider placeholder. `src/location-picker.ts` searches Open-Meteo and ignores stale responses when a newer query has been entered.
 
 ## Prayer and Hijri schedule
 

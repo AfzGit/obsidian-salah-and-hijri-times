@@ -1,4 +1,5 @@
 import { App, requestUrl, SuggestModal } from "obsidian";
+import { addInlineIcon } from "./ui-icons";
 
 export interface GeocodedPlace {
   name: string;
@@ -49,9 +50,12 @@ export class LocationSearchModal extends SuggestModal<GeocodedPlace> {
   }
 
   renderSuggestion(place: GeocodedPlace, element: HTMLElement) {
-    element.createDiv({ text: place.name });
+    const row = element.createDiv({ cls: "salah-location-suggestion" });
+    addInlineIcon(row, "map-pin");
+    const body = row.createDiv();
+    body.createDiv({ text: place.name });
     const context = [place.admin1, place.country].filter(Boolean).join(", ");
-    if (context) element.createEl("small", { text: context });
+    if (context) body.createEl("small", { text: context });
   }
 
   onChooseSuggestion(place: GeocodedPlace) {

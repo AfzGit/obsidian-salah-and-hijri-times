@@ -25,6 +25,7 @@ An Obsidian plugin built for daily prayer times, Iqama, Hijri dates, calendar, a
 - Jump up to 12 months in either direction from the calendar dropdown, and see the current month's special events in the legend.
 - Get a once-per-day notice for enabled Islamic calendar events, plus a once-per-month reminder to check the Hijri offset against the local moon sighting.
 - Configure prayer calculations, Hijri offset and rollover, Iqama and Jumu'ah rules, calendar highlights, custom daily times, countdown colors, and notifications.
+- Lucide SVG icons clarify commands, the status bar, settings tabs, modal headings, action buttons, and location results.
 - Search for a location or use approximate IP location detection from a command, the settings tab, or first launch.
 
 ## Commands
@@ -149,6 +150,7 @@ This plugin is distributed under the MIT License. See [LICENSE](LICENSE).
 - `src/prayer-times.ts`: prayer API loading, date adjustment, and midnight/Last Third calculation.
 - `src/status-template.ts`: status bar token rendering.
 - `src/calculation-methods.ts`: labeled AlAdhan method IDs.
+- `src/ui-icons.ts`: shared Lucide icon helpers for text buttons, headings, and inline labels.
 - `src/time.ts`: clock math and countdown.
 - `src/time-wheel.ts`: time-picker row geometry and alignment helpers.
 - `src/types.ts`: shared data types.
