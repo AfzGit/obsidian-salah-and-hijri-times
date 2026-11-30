@@ -271,6 +271,7 @@ export class PrayerCalendarModal extends Modal {
     for (const key of ["t", "d"]) bind([], key, () => void this.goToToday());
     bind([], "n", () => void this.jumpToEvent(1));
     bind([], "p", () => void this.jumpToEvent(-1));
+    bind([], "s", () => void this.toggleCalendarStyle());
 
     bind(["Shift"], "ArrowRight", () => this.moveMonth(1));
     bind(["Shift"], "ArrowLeft", () => this.moveMonth(-1));
@@ -290,6 +291,11 @@ export class PrayerCalendarModal extends Modal {
   private moveMonth(amount: number): void {
     this.shiftMonth(amount);
     void this.render();
+  }
+
+  /** Switch between Hijri and Gregorian month styles without leaving the calendar. */
+  private async toggleCalendarStyle(): Promise<void> {
+    await this.selectMode(this.mode === "hijri" ? "gregorian" : "hijri");
   }
 
   /** Jump to today's cell in the currently selected month style. */
@@ -665,7 +671,16 @@ export class PrayerCalendarModal extends Modal {
   /** Show the selected day prayer times with the same label colors as the schedule modal. */
   private renderDetails(entry: CalendarEntry, detail: HTMLElement) {
     detail.empty();
-    detail.createEl("h3", { text: `${entry.api.date.gregorian.weekday.en}, ${entry.api.date.gregorian.date} · ${entry.hijriDay} ${HIJRI_MONTH_NAMES[entry.hijriMonth - 1]} ${entry.hijriYear}` });
+    const heading = detail.createEl("h3");
+    heading.createSpan({
+      cls: "salah-calendar-detail-date",
+      text: `${entry.api.date.gregorian.weekday.en}, ${entry.api.date.gregorian.date} · ${entry.hijriDay} ${HIJRI_MONTH_NAMES[entry.hijriMonth - 1]} ${entry.hijriYear}`,
+    });
+    const eventNames = Array.from(new Set(specialDaysForDay(entry.hijriDay, entry.hijriMonth).map(day => day.name)));
+    if (eventNames.length) {
+      const label = eventNames.join(" · ");
+      heading.createSpan({ cls: "salah-calendar-event-name", text: label, attr: { title: label } });
+    }
     const rows = detail.createDiv({ cls: "salah-calendar-times" });
     const adjusted = new Map<string, string>();
     for (const name of ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"]) {

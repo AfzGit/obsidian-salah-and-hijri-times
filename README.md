@@ -80,7 +80,7 @@ Open **Calendar highlights** in settings to control each category, weekday, and 
 - Monthly fasting on 13–15 (Ayyam al-Bid).
 - Any individual weekdays, each with its own colour.
 
-Ashura, Arafah, and Eid use a stronger tint than the optional and period highlights. On 30 Ramadan the cell splits between the last-10-nights colour and the potential-Eid colour. The legend lists the categories and every special event in the displayed month. Each legend item is a toggle button: click it to hide or show that highlight, and the change is saved to the same settings used by the highlights editor. The calendar keeps a fixed six-week grid footprint while a month loads, so the modal and its controls do not collapse or jump.
+Ashura, Arafah, and Eid use a stronger tint than the optional and period highlights. On 30 Ramadan the cell splits between the last-10-nights colour and the potential-Eid colour. The legend lists the categories and every special event in the displayed month. Each legend item is a toggle button: click it to hide or show that highlight, and the change is saved to the same settings used by the highlights editor. The calendar keeps a fixed six-week grid footprint while a month loads, so the modal and its controls do not collapse or jump. The selected-day heading shows the date on the left and any matching Islamic event name on the right in bold.
 
 ## Calendar shortcuts
 
@@ -88,6 +88,7 @@ Ashura, Arafah, and Eid use a stronger tint than the optional and period highlig
 - **N** or **P**: jump to the next or previous special event.
 - **Shift + Right** or **Shift + L**: next month.
 - **Shift + Left** or **Shift + H**: previous month.
+- **S**: switch between Hijri and Gregorian month styles.
 - **Arrow keys** or **H/J/K/L**: move between days in the calendar.
 
 A disclaimer notes that future Hijri dates are estimates and may need an offset adjustment.

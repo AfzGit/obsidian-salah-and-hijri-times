@@ -107,7 +107,9 @@
 .salah-calendar-day:focus-visible{outline:2px solid var(--interactive-accent);}
 .salah-calendar-disclaimer{margin-top:1rem;color:var(--text-muted);font-size:var(--font-ui-smaller);line-height:1.4;}
 .salah-calendar-detail{margin-top:1.25rem;padding-top:.75rem;border-top:1px solid var(--background-modifier-border);}
-.salah-calendar-detail h3{font-size:var(--font-ui-medium);}
+.salah-calendar-detail h3{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.5rem 1rem;font-size:var(--font-ui-medium);}
+.salah-calendar-detail-date{min-width:0;}
+.salah-calendar-event-name{margin-left:auto;text-align:right;font-weight:var(--font-bold);}
 .salah-calendar-times{max-width:24rem;font-variant-numeric:tabular-nums;}
 /* Each row is its own flex line instead of `display:contents`, which the
    community CSS lint reports as only partially supported. The time is pushed
