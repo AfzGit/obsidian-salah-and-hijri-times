@@ -1,3 +1,5 @@
+import { locationDateParts, zonedDateTimeToInstant } from "./hijri-date";
+
 /** Parse a 24-hour HH:mm value into minutes after midnight. */
 export function parseTime(value: string): number | null {
   const match = /^(\d{1,2}):(\d{2})$/.exec(value);
@@ -15,27 +17,70 @@ export function formatTime(totalMinutes: number): string {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
+/** Render minutes after midnight in either 24-hour or compact 12-hour form. */
+export function formatClock(totalMinutes: number, use24Hour = false): string {
+  const wrapped = ((totalMinutes % 1440) + 1440) % 1440;
+  const hour = Math.floor(wrapped / 60);
+  const minute = wrapped % 60;
+  if (use24Hour) return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")}${hour >= 12 ? " pm" : " am"}`;
+}
+
 /** Render a 24-hour clock value using a compact 12-hour label. */
 export function clock(value: string): string {
   const totalMinutes = parseTime(value);
-  if (totalMinutes === null) return value;
-  const hour = Math.floor(totalMinutes / 60);
-  const minute = totalMinutes % 60;
-  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")}${hour >= 12 ? " pm" : " am"}`;
+  return totalMinutes === null ? value : formatClock(totalMinutes, false);
 }
 
 export interface TimedEvent { name: string; time: string }
 export interface UpcomingEvent extends TimedEvent { delta: number }
 
-/** Find the closest future event using local wall-clock time; invalid events are skipped. */
-export function nextEvent(events: TimedEvent[], now: Date): UpcomingEvent | null {
+/**
+ * Instant of the next occurrence of a wall-clock time.
+ *
+ * With a timezone, the target wall time is converted to an absolute instant so
+ * daylight-saving transitions and device/location timezone differences are
+ * respected. Without one, the previous device-local behaviour is preserved.
+ */
+export function nextOccurrenceInstant(eventMinutes: number, now: Date, timeZone?: string): Date {
+  if (!timeZone) {
+    const eventDate = new Date(now);
+    eventDate.setHours(Math.floor(eventMinutes / 60), eventMinutes % 60, 0, 0);
+    if (eventDate <= now) eventDate.setDate(eventDate.getDate() + 1);
+    return eventDate;
+  }
+
+  const wall = locationDateParts(now, timeZone);
+  const nowMinutes = wall.hour * 60 + wall.minute;
+  const dayOffset = eventMinutes <= nowMinutes ? 1 : 0;
+  const target = zonedDateTimeToInstant(
+    wall.year,
+    wall.month,
+    wall.day + dayOffset,
+    Math.floor(eventMinutes / 60),
+    eventMinutes % 60,
+    timeZone,
+  );
+  if (target.getTime() > now.getTime()) return target;
+  // An ambiguous DST fall-back wall time can resolve behind `now`; the next
+  // occurrence is still one day later.
+  return zonedDateTimeToInstant(
+    wall.year,
+    wall.month,
+    wall.day + dayOffset + 1,
+    Math.floor(eventMinutes / 60),
+    eventMinutes % 60,
+    timeZone,
+  );
+}
+
+/** Find the closest future event using the location's wall clock; invalid events are skipped. */
+export function nextEvent(events: TimedEvent[], now: Date, timeZone?: string): UpcomingEvent | null {
   let nearest: UpcomingEvent | null = null;
   for (const event of events) {
     const minutes = parseTime(event.time);
     if (minutes === null) continue;
-    const eventDate = new Date(now);
-    eventDate.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
-    if (eventDate <= now) eventDate.setDate(eventDate.getDate() + 1);
+    const eventDate = nextOccurrenceInstant(minutes, now, timeZone);
     const delta = eventDate.getTime() - now.getTime();
     if (!nearest || delta < nearest.delta) nearest = { ...event, delta };
   }

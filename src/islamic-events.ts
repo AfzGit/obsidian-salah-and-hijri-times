@@ -1,4 +1,5 @@
 import type { CalendarHighlightSettings } from "./types";
+import { fastingMarkersForWeekday } from "./calendar-data";
 
 /** Full Hijri month names used in reminders and calendar legends. */
 export const HIJRI_MONTH_NAMES = [
@@ -129,14 +130,37 @@ export function isSpecialHighlightEnabled(settings: CalendarHighlightSettings, i
   return settings.specialEvents[id] !== false;
 }
 
+/**
+ * Precomputed `month-day` lookup.
+ *
+ * The calendar asks for special days once per cell and the legend asks again
+ * per entry; filtering the full definition list on every call added up. Day
+ * lists are declared in ascending order, so the first entry is the period start.
+ */
+const SPECIAL_DAYS_BY_MONTH_DAY = new Map<string, SpecialDayDefinition[]>();
+for (const definition of SPECIAL_DAYS) {
+  for (const day of definition.days) {
+    const key = `${definition.month}-${day}`;
+    const existing = SPECIAL_DAYS_BY_MONTH_DAY.get(key);
+    if (existing) existing.push(definition);
+    else SPECIAL_DAYS_BY_MONTH_DAY.set(key, [definition]);
+  }
+}
+const EMPTY_SPECIAL_DAYS: SpecialDayDefinition[] = [];
+
 /** All special-day definitions for one Hijri day. */
 export function specialDaysForDay(hijriDay: number, hijriMonth: number): SpecialDayDefinition[] {
-  return SPECIAL_DAYS.filter(day => day.month === hijriMonth && day.days.includes(hijriDay));
+  return SPECIAL_DAYS_BY_MONTH_DAY.get(`${hijriMonth}-${hijriDay}`) ?? EMPTY_SPECIAL_DAYS;
+}
+
+/** First day of a definition's range; lists are stored in ascending order. */
+export function firstSpecialDay(definition: SpecialDayDefinition): number {
+  return definition.days[0];
 }
 
 /** Whether a special-day notification should appear on this day. */
 export function shouldNotifySpecialDay(definition: SpecialDayDefinition, hijriDay: number): boolean {
-  return definition.notify === "each" || hijriDay === Math.min(...definition.days);
+  return definition.notify === "each" || hijriDay === firstSpecialDay(definition);
 }
 
 export interface HijriDateRef { year: number; month: number; day: number }
@@ -155,7 +179,7 @@ export function compareHijriDates(left: HijriDateRef, right: HijriDateRef): numb
 export function findSpecialEventDate(reference: HijriDateRef, direction: 1 | -1): HijriDateRef | null {
   let nearest: HijriDateRef | null = null;
   for (const definition of SPECIAL_DAYS) {
-    const days = definition.notify === "first" ? [Math.min(...definition.days)] : definition.days;
+    const days = definition.notify === "first" ? [firstSpecialDay(definition)] : definition.days;
     for (const year of [reference.year - 1, reference.year, reference.year + 1]) {
       for (const day of days) {
         const candidate = { year, month: definition.month, day };
@@ -204,13 +228,14 @@ export function highlightsForDay(
       });
     }
   }
-  if (settings.monthly && day.hijriDay >= 13 && day.hijriDay <= 15) {
+  const markers = fastingMarkersForWeekday(day.hijriDay, day.weekday);
+  if (settings.monthly && markers.monthly) {
     highlights.push({ id: "monthly", label: "Ayyam al-Bid fast", color: highlightColor(settings, "monthly"), priority: 1 });
   }
-  if (settings.weekly && (day.weekday === 1 || day.weekday === 4)) {
+  if (settings.weekly && markers.weekly) {
     highlights.push({ id: "weekly", label: "Weekly fast", color: highlightColor(settings, "weekly"), priority: 1 });
   }
-  if (settings.jummah && day.weekday === 5) {
+  if (settings.jummah && markers.jummah) {
     highlights.push({ id: "jummah", label: "Jumu'ah", color: highlightColor(settings, "jummah"), priority: 2 });
   }
   const weekdayId = "weekday-" + day.weekday;

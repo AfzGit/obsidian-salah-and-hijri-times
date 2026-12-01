@@ -1,7 +1,6 @@
 import { Notice, requestUrl } from "obsidian";
 import type { Coordinates } from "./types";
 import { parseIpLocation, type IpLocationPayload } from "./coordinates";
-export { validCoordinates as valid } from "./coordinates";
 
 type Provider = {
   name: string;
@@ -27,12 +26,28 @@ function withTimeout<T>(promise: Promise<T>, provider: string): Promise<T> {
   });
 }
 
+/** Resolve with the first successful provider, rejecting only if every attempt fails. */
+function firstSuccessful<T>(promises: Array<Promise<T>>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (!promises.length) {
+      reject(new Error("No location providers are available."));
+      return;
+    }
+    let remaining = promises.length;
+    for (const promise of promises) {
+      promise.then(resolve, () => {
+        remaining--;
+        if (remaining === 0) reject(new Error("Every location provider failed."));
+      });
+    }
+  });
+}
+
 /**
  * Detect a coarse location from the network's public IP address.
  * Uses Obsidian's native HTTP bridge for desktop/mobile CORS compatibility.
  */
 export async function detectLocation(announceSuccess = true): Promise<{ coordinates: Coordinates; name: string }> {
-  // Providers are tried sequentially so one provider's outage does not block the fallback.
   const providers: Provider[] = [
     {
       name: "ipwho.is",
@@ -56,16 +71,21 @@ export async function detectLocation(announceSuccess = true): Promise<{ coordina
     },
   ];
 
-  for (const provider of providers) {
-    try {
-      const result = await withTimeout(provider.load(), provider.name);
-      if (announceSuccess) new Notice("Approximate location detected: " + result.name + ". Review it in settings.", 10_000);
-      return result;
-    } catch (error) {
-      console.warn(`Salah & Hijri Times: ${provider.name} location lookup failed.`, error);
-    }
+  // Race the providers: first-run detection can otherwise stall for twice the
+  // timeout when one provider is unreachable. Each provider validates its own
+  // payload before resolving, so a malformed response cannot win.
+  const attempts = providers.map(provider =>
+    withTimeout(provider.load(), provider.name).catch((error: unknown) => {
+      console.debug(`Salah & Hijri Times: ${provider.name} location lookup failed.`, error);
+      throw error;
+    }),
+  );
+  try {
+    const result = await firstSuccessful(attempts);
+    if (announceSuccess) new Notice("Approximate location detected: " + result.name + ". Review it in settings.", 10_000);
+    return result;
+  } catch {
+    new Notice("Automatic location detection failed. Enter latitude and longitude in plugin settings.", 10_000);
+    throw new Error("No IP location provider returned valid coordinates.");
   }
-
-  new Notice("Automatic location detection failed. Enter latitude and longitude in plugin settings.", 10_000);
-  throw new Error("No IP location provider returned valid coordinates.");
 }

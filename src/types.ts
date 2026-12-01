@@ -25,6 +25,15 @@ export interface CalendarHighlightSettings {
   colors: Record<string, string>;
 }
 export interface CustomTime { name: string; time: string }
+/** Last successful schedule, restored immediately on startup then refreshed in the background. */
+export interface CachedSchedule {
+  schedule: Schedule;
+  fetchedAt: number;
+  /** Location-local Gregorian date (`D-M-YYYY`) the schedule belongs to. */
+  locationDate: string;
+  coordinates: Coordinates;
+  calculationMethod: number;
+}
 /** Per-event notification preferences; reached-time and advance messages are independent. */
 export interface EventNotificationRule { reached: boolean; advance: boolean }
 /** Persisted user configuration. New persisted fields must also be added to DEFAULTS. */
@@ -62,6 +71,8 @@ export interface Settings {
   newHijriMonthReminder: boolean;
   /** Hijri month key (`YYYY-MM`) of the last reminder, so it appears once per month. */
   lastHijriMonthReminderKey: string;
+  /** Optional startup cache; missing in older saved data. */
+  cachedSchedule?: CachedSchedule | null;
 }
 /** One row in the daily timeline: a prayer, an Iqama, or a user custom time. */
 export type TimelineEvent = { name: string; time: string; kind: "prayer" | "iqama" | "custom" };
@@ -71,8 +82,11 @@ export interface Schedule {
   hijriDate: string;
   hijriNumeric: string;
   hijriMonth: string;
-  maghrib: string;
   locationName: string;
+  /** IANA timezone reported by the prayer service, used for countdowns and notifications. */
+  timezone?: string;
+  /** Location-local Gregorian date in `D-M-YYYY` form, used to validate the startup cache. */
+  localDate?: string;
   /** JavaScript weekday of the location-local day, `0` (Sunday) through `6` (Saturday). */
   weekday: number;
 }

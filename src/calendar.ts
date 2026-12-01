@@ -1,10 +1,24 @@
 import { DropdownComponent, Modal, Setting, requestUrl } from "obsidian";
 import type { App, Modifier } from "obsidian";
-import { formatTime } from "./time";
-import { shiftGregorianDate } from "./hijri-date";
+import { formatClock, formatTime } from "./time";
+import { dateAtLocation, shiftGregorianDate } from "./hijri-date";
 import type { Settings } from "./types";
-import { calculateLastThird, calculateMidnight, mapCalendarDates } from "./calendar-data";
+import {
+  calculateLastThird,
+  calculateMidnight,
+  mapCalendarDates,
+  normalizeCalendarDateKey,
+} from "./calendar-data";
 import type { CalendarApiDate, CalendarEntry } from "./calendar-data";
+import {
+  LruCache,
+  RequestCache,
+  calendarMonthCacheKey,
+  monthKeyFromDateKey,
+  relabelGregorianMonth,
+  relabelHijriMonth,
+} from "./calendar-cache";
+import type { HijriLabel } from "./calendar-cache";
 import {
   HIJRI_MONTH_NAMES,
   findSpecialEventDate,
@@ -19,28 +33,29 @@ import { addInlineIcon } from "./ui-icons";
 
 type CalendarMode = "hijri" | "gregorian";
 type CalendarResponse = { code: number; data: CalendarApiDate[] };
+type HijriCalendarResponse = {
+  code: number;
+  data: Array<{
+    gregorian: { date: string };
+    hijri: { day: string; month: { number: number }; year: string };
+  }>;
+};
 
 const GREGORIAN_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const responseCache = new Map<string, CalendarEntry[]>();
-
-/** Compare API Gregorian dates by numeric components so padded/unpadded DD-MM-YYYY forms match. */
-function sameCalendarDate(left: string, right: string): boolean {
-  const parse = (value: string) => {
-    const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(value);
-    return match ? `${Number(match[3])}-${Number(match[2])}-${Number(match[1])}` : value;
-  };
-  return parse(left) === parse(right);
-}
+const responseCache = new RequestCache<string, CalendarEntry[]>(24);
+const hijriLabelCache = new RequestCache<string, Map<string, HijriLabel>>(24);
+const composedMonthCache = new LruCache<string, CalendarEntry[]>(24);
 
 /** Format API time values consistently with the user's time-format preference. */
 function displayTime(value: string, use24Hour: boolean): string {
+  // Provider timings may carry a trailing timezone annotation such as " (EET)".
+  // The calendar rows already use the location's times, so omit that suffix.
   const match = /^(\d{1,2}):(\d{2})/.exec(value);
   if (!match) return value;
   const minutes = Number(match[1]) * 60 + Number(match[2]);
-  if (use24Hour) return formatTime(minutes);
-  const hour = Math.floor(minutes / 60);
-  return `${hour % 12 || 12}:${String(minutes % 60).padStart(2, "0")} ${hour >= 12 ? "pm" : "am"}`;
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes >= 1440) return value;
+  return formatClock(minutes, use24Hour);
 }
 
 /**
@@ -68,6 +83,7 @@ export class PrayerCalendarModal extends Modal {
     private readonly settings: Settings,
     currentHijriDate?: string,
     private readonly onSettingsChange?: () => void,
+    private readonly timeZone?: string,
   ) {
     super(app);
     const today = new Date();
@@ -121,7 +137,8 @@ export class PrayerCalendarModal extends Modal {
     this.month = today.getMonth() + 1;
     try {
       const entries = await this.loadMonth();
-      const todayEntry = entries.find(entry => this.isToday(entry.gregorian));
+      const todayKey = this.todayKey();
+      const todayEntry = entries.find(entry => entry.dateKey === todayKey);
       if (todayEntry) {
         this.currentHijriYear = todayEntry.hijriYear;
         this.currentHijriMonth = todayEntry.hijriMonth;
@@ -348,7 +365,8 @@ export class PrayerCalendarModal extends Modal {
         day: this.selectedEntry.hijriDay,
       };
     }
-    const todayEntry = this.entries.find(entry => this.isToday(entry.gregorian));
+    const todayKey = this.todayKey();
+    const todayEntry = this.entries.find(entry => entry.dateKey === todayKey);
     if (todayEntry) {
       return { year: todayEntry.hijriYear, month: todayEntry.hijriMonth, day: todayEntry.hijriDay };
     }
@@ -370,6 +388,14 @@ export class PrayerCalendarModal extends Modal {
   /** Jump to the next or previous special-event day, skipping impossible dates. */
   private async jumpToEvent(direction: 1 | -1): Promise<void> {
     if (!this.entries.length) return;
+    try {
+      await this.jumpToEventTarget(direction);
+    } catch (error) {
+      console.warn("Salah calendar could not navigate to the special event.", error);
+    }
+  }
+
+  private async jumpToEventTarget(direction: 1 | -1): Promise<void> {
     let reference = this.referenceHijriDate(direction);
     for (let attempt = 0; attempt < 6; attempt++) {
       const target = findSpecialEventDate(reference, direction);
@@ -481,85 +507,97 @@ export class PrayerCalendarModal extends Modal {
 
   /** Load a month and apply the configured Hijri offset without relying on API adjustment. */
   private async loadMonth(target?: { mode: CalendarMode; year: number; month: number }): Promise<CalendarEntry[]> {
-    if (!this.settings.coordinates) throw new Error("Set a location in plugin settings to view the calendar.");
+    const coordinates = this.settings.coordinates;
+    if (!coordinates) throw new Error("Set a location in plugin settings to view the calendar.");
 
     const mode = target?.mode ?? this.mode;
     const year = target?.year ?? this.year;
     const month = target?.month ?? this.month;
     const offset = this.settings.hijriOffset || 0;
+    const cacheKey = calendarMonthCacheKey({
+      mode,
+      year,
+      month,
+      offset,
+      latitude: coordinates.latitude,
+      longitude: coordinates.longitude,
+      method: this.settings.calculationMethod,
+    });
+    const cached = composedMonthCache.get(cacheKey);
+    if (cached) return cached;
+
+    let complete = true;
+    let result: CalendarEntry[];
 
     if (mode === "hijri") {
       // The selected month/year are a Hijri month. With an offset, the Gregorian
       // days that should display that month are the provider's target Hijri dates
       // shifted backward by the configured number of days.
       const targetEntries = await this.fetchCalendarMonth("hijriCalendar", year, month);
-      if (!offset) return targetEntries;
+      if (!offset) {
+        result = targetEntries;
+      } else {
+        const shiftedDates = targetEntries.map(target => ({
+          target,
+          key: normalizeCalendarDateKey(shiftGregorianDate(target.api.date.gregorian.date, -offset)),
+        }));
+        const needed = new Set<string>();
+        for (const item of shiftedDates) {
+          if (item.key) needed.add(monthKeyFromDateKey(item.key));
+        }
 
-      const shiftedMonths = new Map<string, CalendarEntry[]>();
-      const shiftedDates = targetEntries.map(target => ({
-        target,
-        date: shiftGregorianDate(target.api.date.gregorian.date, -offset),
-      }));
-
-      const needed = new Set<string>();
-      for (const item of shiftedDates) {
-        const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(item.date);
-        if (match) needed.add(`${Number(match[3])}-${Number(match[2])}`);
+        // Independent months are fetched concurrently. A failed shifted month
+        // leaves the target label in place instead of blanking the whole grid.
+        const months = await Promise.all(Array.from(needed, async key => {
+          const [targetYear, targetMonth] = key.split("-").map(Number);
+          try {
+            return await this.fetchCalendarMonth("calendar", targetYear, targetMonth);
+          } catch (error) {
+            complete = false;
+            console.warn("Salah calendar could not load a shifted Gregorian month.", error);
+            return [] as CalendarEntry[];
+          }
+        }));
+        const entriesByDate = new Map<string, CalendarEntry>();
+        for (const entries of months) {
+          for (const entry of entries) entriesByDate.set(entry.dateKey, entry);
+        }
+        result = relabelHijriMonth(targetEntries, offset, entriesByDate);
       }
-      for (const key of needed) {
-        const [year, month] = key.split("-").map(Number);
-        shiftedMonths.set(key, await this.fetchCalendarMonth("calendar", year, month));
+    } else {
+      // Gregorian view: keep each day's prayer times, but resolve its Hijri label
+      // from the Gregorian day after applying the configured offset.
+      const baseEntries = await this.fetchCalendarMonth("calendar", year, month);
+      if (!offset) {
+        result = baseEntries;
+      } else {
+        const needed = new Set<string>();
+        for (const entry of baseEntries) {
+          const key = normalizeCalendarDateKey(shiftGregorianDate(entry.api.date.gregorian.date, offset));
+          if (key) needed.add(monthKeyFromDateKey(key));
+        }
+
+        const labels = new Map<string, HijriLabel>();
+        const monthLabels = await Promise.all(Array.from(needed, async key => {
+          const [targetYear, targetMonth] = key.split("-").map(Number);
+          try {
+            return await this.fetchHijriLabelsMonth(targetYear, targetMonth);
+          } catch (error) {
+            complete = false;
+            console.warn("Salah calendar could not load shifted Hijri labels.", error);
+            return new Map<string, HijriLabel>();
+          }
+        }));
+        for (const monthMap of monthLabels) {
+          for (const [dateKey, label] of monthMap) labels.set(dateKey, label);
+        }
+        result = relabelGregorianMonth(baseEntries, offset, labels);
       }
-
-      return shiftedDates.map(({ target, date }) => {
-        const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(date);
-        if (!match) return target;
-        const key = `${Number(match[3])}-${Number(match[2])}`;
-        const shiftedEntry = shiftedMonths.get(key)?.find(candidate => sameCalendarDate(candidate.api.date.gregorian.date, date));
-        if (!shiftedEntry) return target;
-
-        // Keep the prayer times/Gregorian date of the actual displayed day while
-        // assigning the target Hijri label for the selected month.
-        return {
-          ...shiftedEntry,
-          hijriDay: target.hijriDay,
-          hijriMonth: target.hijriMonth,
-          hijriYear: target.hijriYear,
-        };
-      });
     }
 
-    // Gregorian view: keep each day's prayer times, but resolve its Hijri label
-    // from the Gregorian day after applying the configured offset.
-    const baseEntries = await this.fetchCalendarMonth("calendar", year, month);
-    if (!offset) return baseEntries;
-
-    const shiftedMonths = new Map<string, CalendarEntry[]>();
-    const needed = new Set<string>();
-    for (const entry of baseEntries) {
-      const shifted = shiftGregorianDate(entry.api.date.gregorian.date, offset);
-      const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(shifted);
-      if (match) needed.add(`${Number(match[3])}-${Number(match[2])}`);
-    }
-    for (const key of needed) {
-      const [year, month] = key.split("-").map(Number);
-      shiftedMonths.set(key, await this.fetchCalendarMonth("calendar", year, month));
-    }
-
-    return baseEntries.map(entry => {
-      const shifted = shiftGregorianDate(entry.api.date.gregorian.date, offset);
-      const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(shifted);
-      if (!match) return entry;
-      const key = `${Number(match[3])}-${Number(match[2])}`;
-      const shiftedEntry = shiftedMonths.get(key)?.find(candidate => sameCalendarDate(candidate.api.date.gregorian.date, shifted));
-      if (!shiftedEntry) return entry;
-      return {
-        ...entry,
-        hijriDay: shiftedEntry.hijriDay,
-        hijriMonth: shiftedEntry.hijriMonth,
-        hijriYear: shiftedEntry.hijriYear,
-      };
-    });
+    // Degraded results are not cached so a later visit can retry the failed month.
+    if (complete) composedMonthCache.set(cacheKey, result);
+    return result;
   }
 
   /** Fetch/cache one provider calendar month with no Hijri adjustment. */
@@ -571,22 +609,67 @@ export class PrayerCalendarModal extends Modal {
       adjustment: "0",
     });
     const key = `${endpoint}/${year}/${month}?${query}`;
-    const cached = responseCache.get(key);
-    if (cached) return cached;
-
-    const response = await requestUrl({
-      url: `https://api.aladhan.com/v1/${endpoint}/${year}/${month}?${query}`,
-      method: "GET",
-      headers: { Accept: "application/json" },
+    return responseCache.load(key, async () => {
+      const response = await requestUrl({
+        url: `https://api.aladhan.com/v1/${endpoint}/${year}/${month}?${query}`,
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+      if (response.status < 200 || response.status >= 300) throw new Error(`Calendar service HTTP ${response.status}.`);
+      const payload = response.json as CalendarResponse;
+      if (payload.code !== 200 || !Array.isArray(payload.data)) throw new Error("The calendar service returned invalid data.");
+      return mapCalendarDates(payload.data);
     });
-    if (response.status < 200 || response.status >= 300) throw new Error(`Calendar service HTTP ${response.status}.`);
-    const payload = response.json as CalendarResponse;
-    if (payload.code !== 200 || !Array.isArray(payload.data)) throw new Error("The calendar service returned invalid data.");
+  }
 
-    const entries = mapCalendarDates(payload.data);
-    responseCache.set(key, entries);
-    if (responseCache.size > 24) responseCache.delete(responseCache.keys().next().value as string);
-    return entries;
+  /**
+   * Fetch only Hijri labels for a Gregorian month.
+   *
+   * The gToH calendar endpoint has no timings payload. Its labels were verified
+   * against the full calendar endpoint across 29/30-day months, year boundaries,
+   * and calculation methods before being used for offset relabelling.
+   */
+  private async fetchHijriLabelsMonth(year: number, month: number): Promise<Map<string, HijriLabel>> {
+    const key = `${year}/${month}`;
+    return hijriLabelCache.load(key, async () => {
+      try {
+        const response = await requestUrl({
+          url: `https://api.aladhan.com/v1/gToHCalendar/${month}/${year}`,
+          method: "GET",
+          headers: { Accept: "application/json" },
+        });
+        if (response.status < 200 || response.status >= 300) throw new Error(`Hijri calendar service HTTP ${response.status}.`);
+        const payload = response.json as HijriCalendarResponse;
+        if (payload.code !== 200 || !Array.isArray(payload.data)) throw new Error("The Hijri calendar service returned invalid data.");
+
+        const labels = new Map<string, HijriLabel>();
+        for (const item of payload.data) {
+          const dateKey = normalizeCalendarDateKey(item.gregorian.date);
+          const day = Number(item.hijri.day);
+          const hijriMonth = item.hijri.month.number;
+          const hijriYear = Number(item.hijri.year);
+          if (!dateKey || !Number.isInteger(day) || day < 1 || day > 30 || !Number.isInteger(hijriMonth) || hijriMonth < 1 || hijriMonth > 12 || !Number.isInteger(hijriYear)) {
+            continue;
+          }
+          labels.set(dateKey, { day, month: hijriMonth, year: hijriYear });
+        }
+        if (!labels.size || labels.size !== payload.data.length) {
+          throw new Error("The Hijri calendar service returned invalid data.");
+        }
+        return labels;
+      } catch (error) {
+        // Preserve the previous full-calendar behaviour if the lighter endpoint
+        // is unavailable or returns malformed data.
+        console.warn("Salah calendar: Hijri label endpoint failed; using the full calendar response.", error);
+        const entries = await this.fetchCalendarMonth("calendar", year, month);
+        const labels = new Map<string, HijriLabel>();
+        for (const entry of entries) {
+          labels.set(entry.dateKey, { day: entry.hijriDay, month: entry.hijriMonth, year: entry.hijriYear });
+        }
+        if (!labels.size) throw new Error("The calendar service returned no Hijri labels.");
+        return labels;
+      }
+    });
   }
 
   /** Draw a Monday-first six-week grid with independent highlight categories. */
@@ -594,6 +677,7 @@ export class PrayerCalendarModal extends Modal {
     this.resetGrid(grid);
     const firstDay = entries[0].gregorian.getDay();
     const mondayFirstOffset = (firstDay + 6) % 7;
+    const todayKey = this.todayKey();
     let cells = 0;
     for (; cells < mondayFirstOffset; cells++) grid.createDiv({ cls: "salah-calendar-empty" });
 
@@ -615,7 +699,7 @@ export class PrayerCalendarModal extends Modal {
       cell.createSpan({ cls: "salah-calendar-gregorian", text: String(entry.gregorian.getDate()) });
       cell.createSpan({ cls: "salah-calendar-hijri", text: String(entry.hijriDay) });
       this.applyHighlights(cell, highlights);
-      if (this.isToday(entry.gregorian)) {
+      if (entry.dateKey === todayKey) {
         cell.addClass("salah-calendar-today");
         cell.setAttr("aria-current", "date");
       }
@@ -655,20 +739,21 @@ export class PrayerCalendarModal extends Modal {
     }
   }
 
-  /** Compare local calendar components so device timezone changes do not shift today. */
-  private isToday(date: Date): boolean {
-    const today = new Date();
-    return date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate();
+  /** One date key for the whole render pass instead of a `new Date()` per cell. */
+  private todayKey(): string {
+    // Prefer the schedule's location date so "today" stays correct when the
+    // device timezone differs from the saved prayer location.
+    return normalizeCalendarDateKey(dateAtLocation(new Date(), this.timeZone)) ?? "";
   }
 
   /** Apply the same per-prayer offsets used by the daily schedule to calendar details. */
   private adjustedPrayerTime(name: string, value: string): string {
-    const match = /^(\d{1,2}):(\d{2})(.*)$/.exec(value);
+    const match = /^(\d{1,2}):(\d{2})/.exec(value);
     if (!match) return value;
     const base = Number(match[1]) * 60 + Number(match[2]);
     if (!Number.isInteger(base) || base < 0 || base >= 1440) return value;
     const offset = this.settings.prayerTimeOffsets?.[name] || 0;
-    return formatTime(base + offset) + match[3];
+    return formatTime(base + offset);
   }
 
   /** Show the selected day prayer times with the same label colors as the schedule modal. */

@@ -1,18 +1,52 @@
 import { requestUrl } from "obsidian";
 import type { Settings, Schedule } from "./types";
 import { formatTime, parseTime } from "./time";
-import { calculateLastThird, calculateMidnight } from "./calendar-data";
+import { nightTimeFromMinutes } from "./calendar-data";
 import { dateAtLocation, hijriAdjustmentForNow, minutesAtLocation, shiftGregorianDate } from "./hijri-date";
 import { HIJRI_MONTH_NAMES } from "./islamic-events";
+
+interface HijriDate {
+  day: string;
+  year: string;
+  month: { number: number };
+}
 
 type PrayerResponse = {
   code: number;
   data: {
     timings: Record<string, string>;
-    date: { hijri: { day: string; year: string; month: { number: number } } };
+    date: { hijri: HijriDate };
     meta?: { timezone?: string; timezonestring?: string };
   };
 };
+
+type HijriResponse = {
+  code: number;
+  data: { hijri: HijriDate };
+};
+
+const PRAYER_NAMES = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"] as const;
+
+/** Reject a malformed service timezone before it reaches Intl-based countdowns. */
+function validTimeZone(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: value });
+    return value;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Build a timings request for one location-local Gregorian date. */
+function scheduleUrl(date: string, settings: Settings): URL {
+  const { latitude, longitude } = settings.coordinates!;
+  const url = new URL(`https://api.aladhan.com/v1/timings/${date}`);
+  url.searchParams.set("latitude", String(latitude));
+  url.searchParams.set("longitude", String(longitude));
+  url.searchParams.set("method", String(settings.calculationMethod));
+  return url;
+}
 
 /** Fetch a date using Obsidian's native HTTP bridge, which also works on mobile. */
 async function requestSchedule(url: URL): Promise<PrayerResponse> {
@@ -23,47 +57,59 @@ async function requestSchedule(url: URL): Promise<PrayerResponse> {
   return payload;
 }
 
+/**
+ * Convert one Gregorian date to Hijri without downloading prayer timings.
+ *
+ * Live parity was verified against the timings endpoint across multiple months,
+ * dates, and calculation methods. If the lighter endpoint is unavailable, the
+ * original timings request is used so the schedule never loses its Hijri date.
+ */
+async function requestHijriConversion(date: string, settings: Settings): Promise<HijriDate> {
+  const url = new URL(`https://api.aladhan.com/v1/gToH/${date}`);
+  try {
+    const response = await requestUrl({ url: url.toString(), method: "GET", headers: { Accept: "application/json" } });
+    if (response.status < 200 || response.status >= 300) throw new Error(`Hijri service HTTP ${response.status}.`);
+    const payload = response.json as HijriResponse;
+    if (payload.code !== 200 || !payload.data?.hijri) throw new Error("No Hijri date returned.");
+    return payload.data.hijri;
+  } catch (error) {
+    console.warn("Salah & Hijri Times: lightweight Hijri conversion failed; retrying with prayer timings.", error);
+    return (await requestSchedule(scheduleUrl(date, settings))).data.date.hijri;
+  }
+}
+
 /** Load one local day's prayer schedule and service-adjusted Hijri date. */
 export async function loadSchedule(settings: Settings, now = new Date()): Promise<Schedule> {
   if (!settings.coordinates) throw new Error("Set location in plugin settings.");
-  const { latitude, longitude } = settings.coordinates;
   const date = `${now.getDate()}-${now.getMonth() + 1}-${now.getFullYear()}`;
-  let url = new URL(`https://api.aladhan.com/v1/timings/${date}`);
-  url.searchParams.set("latitude", String(latitude));
-  url.searchParams.set("longitude", String(longitude));
-  url.searchParams.set("method", String(settings.calculationMethod));
-  let payload = await requestSchedule(url);
+  let payload = await requestSchedule(scheduleUrl(date, settings));
   // The API determines timezone from coordinates. If device and location are on
   // different calendar days, refetch using the location's date before using timings.
-  const timeZone = payload.data.meta?.timezone || payload.data.meta?.timezonestring;
+  const timeZone = validTimeZone(payload.data.meta?.timezone || payload.data.meta?.timezonestring);
   const locationDate = dateAtLocation(now, timeZone);
   if (locationDate !== date) {
-    url = new URL(`https://api.aladhan.com/v1/timings/${locationDate}`);
-    url.searchParams.set("latitude", String(latitude));
-    url.searchParams.set("longitude", String(longitude));
-    url.searchParams.set("method", String(settings.calculationMethod));
-    payload = await requestSchedule(url);
+    payload = await requestSchedule(scheduleUrl(locationDate, settings));
   }
+
   const timings = payload.data.timings;
-  const adjustedTime = (name: string): string => {
+  const adjusted = new Map<string, { time: string; minutes: number | null }>();
+  for (const name of PRAYER_NAMES) {
     const base = parseTime(timings[name]);
     const offset = settings.prayerTimeOffsets?.[name] || 0;
-    return base === null ? timings[name] : formatTime(base + offset);
-  };
+    const minutes = base === null ? null : ((base + offset) % 1440 + 1440) % 1440;
+    adjusted.set(name, { time: minutes === null ? timings[name] : formatTime(minutes), minutes });
+  }
+  const adjustedTime = (name: string): string => adjusted.get(name)?.time ?? timings[name];
+
   // Compare the location's current wall clock to that location's Maghrib.
-  const nowMinutes = minutesAtLocation(now, payload.data.meta?.timezone || payload.data.meta?.timezonestring);
+  const nowMinutes = minutesAtLocation(now, timeZone);
   const hijriDayOffset = hijriAdjustmentForNow(settings.hijriOffset, settings.hijriRollover, nowMinutes, adjustedTime("Maghrib"));
   let hijri = payload.data.date.hijri;
   if (hijriDayOffset !== 0) {
     // Some API deployments ignore the documented adjustment query parameter. Requesting
     // the converted Hijri date for a shifted Gregorian day works consistently while the
     // prayer rows continue to use timings from the actual location-local date.
-    const hijriDate = shiftGregorianDate(locationDate, hijriDayOffset);
-    const hijriUrl = new URL(`https://api.aladhan.com/v1/timings/${hijriDate}`);
-    hijriUrl.searchParams.set("latitude", String(latitude));
-    hijriUrl.searchParams.set("longitude", String(longitude));
-    hijriUrl.searchParams.set("method", String(settings.calculationMethod));
-    hijri = (await requestSchedule(hijriUrl)).data.date.hijri;
+    hijri = await requestHijriConversion(shiftGregorianDate(locationDate, hijriDayOffset), settings);
   }
 
   // Maghrib is the sunset prayer and is the only evening prayer row.
@@ -75,15 +121,14 @@ export async function loadSchedule(settings: Settings, now = new Date()): Promis
     Maghrib: adjustedTime("Maghrib"),
     Isha: adjustedTime("Isha"),
   };
-  const maghrib = parseTime(adjustedTime("Maghrib"));
-  const fajr = parseTime(adjustedTime("Fajr"));
+  const maghrib = adjusted.get("Maghrib")?.minutes ?? null;
+  const fajr = adjusted.get("Fajr")?.minutes ?? null;
   if (maghrib !== null && fajr !== null) {
     // Islamic midnight is halfway through the night; Last Third begins two-thirds
-    // of the way. Both are calculated, never fetched, and have no Iqama.
-    const midnight = calculateMidnight(adjustedTime("Maghrib"), adjustedTime("Fajr"));
-    const lastThird = calculateLastThird(adjustedTime("Maghrib"), adjustedTime("Fajr"));
-    if (midnight) prayers.Midnight = midnight;
-    if (lastThird) prayers.Tahajjud = lastThird;
+    // of the way. Both are calculated from the same parsed minutes, never fetched,
+    // and have no Iqama.
+    prayers.Midnight = nightTimeFromMinutes(maghrib, fajr, 1 / 2);
+    prayers.Tahajjud = nightTimeFromMinutes(maghrib, fajr, 2 / 3);
   }
 
   const day = Number(hijri.day);
@@ -96,10 +141,9 @@ export async function loadSchedule(settings: Settings, now = new Date()): Promis
     hijriDate: `${day} ${HIJRI_MONTH_NAMES[month - 1]} ${year} AH`,
     hijriNumeric: `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`,
     hijriMonth: String(month).padStart(2, "0"),
-    maghrib: adjustedTime("Maghrib"),
     locationName: settings.locationName,
+    timezone: timeZone,
+    localDate: locationDate,
     weekday,
   };
 }
-
-export { buildConfiguredEvents as addIqama } from "./schedule-events";

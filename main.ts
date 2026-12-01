@@ -44,9 +44,13 @@ import { LocationSearchModal } from "./src/location-picker";
 import { loadSchedule } from "./src/prayer-times";
 import { buildConfiguredEvents } from "./src/schedule-events";
 import { renderStatusTemplate } from "./src/status-template";
-import { clock, formatTime, nextEvent, parseTime } from "./src/time";
+import { clock, formatClock, nextEvent, nextOccurrenceInstant, parseTime } from "./src/time";
 import { addButtonIcon, addInlineIcon, createIconHeading } from "./src/ui-icons";
-import { jumuahRuleForSelection, jumuahRuleSelection, resolveJumuahTimes } from "./src/jumuah";
+import { jumuahRuleForSelection, jumuahRuleSelection } from "./src/jumuah";
+import { CoalescedWriter } from "./src/persistence";
+import { NotificationLedger } from "./src/notification-ledger";
+import { usableCachedSchedule } from "./src/schedule-cache";
+import { dateAtLocation, locationDateKey, minutesAtLocation } from "./src/hijri-date";
 import {
   DEFAULT_HIGHLIGHT_COLORS,
   HIJRI_MONTH_NAMES,
@@ -160,6 +164,7 @@ const DEFAULTS: Settings = {
   },
   newHijriMonthReminder: true,
   lastHijriMonthReminderKey: "",
+  cachedSchedule: null,
 };
 
 /**
@@ -218,21 +223,23 @@ function iqamaRuleForSelection(prayer: string, selection: string, current: Iqama
 /** Render a schedule row for the status-bar tooltip and schedule modal. */
 function displayClock(time: string, use24Hour: boolean): string {
   const minutes = parseTime(time);
-  return use24Hour && minutes !== null ? formatTime(minutes) : clock(time);
+  return minutes === null ? time : formatClock(minutes, use24Hour);
 }
 
 function scheduleLines(schedule: Schedule, events: TimelineEvent[], settings: Settings): string[] {
   const use24Hour = settings.use24HourTime;
-  const jumuah = schedule.weekday === 5 && settings.jumuah.enabled
-    ? resolveJumuahTimes(settings.jumuah, schedule.prayers)
-    : null;
+  // The configured event list already contains Friday's resolved Khutbah and
+  // Jumu'ah Iqama, so reuse them instead of resolving the rules again here.
+  const khutbahEvent = events.find((event) => event.kind !== "custom" && event.name === "Khutbah");
+  const jumuahIqamaEvent = events.find((event) => event.kind !== "custom" && event.name === "Jumu'ah Iqama");
+  const hasJumuah = schedule.weekday === 5 && settings.jumuah.enabled && Boolean(khutbahEvent || jumuahIqamaEvent);
   const rows: string[] = [];
   for (const prayer of schedule.prayers) {
     const iqama = events.find((event) => event.kind === "iqama" && event.name === iqamaEventName(prayer.name));
     rows.push(prayerDisplayName(prayer.name) + ": " + displayClock(prayer.time, use24Hour) + " [" + (iqama ? displayClock(iqama.time, use24Hour) : "—") + "]");
-    if (prayer.name === "Dhuhr" && jumuah && (jumuah.khutbah || jumuah.iqama)) {
-      const khutbah = displayClock(jumuah.khutbah ?? prayer.time, use24Hour);
-      const jumuahIqama = jumuah.iqama ? displayClock(jumuah.iqama, use24Hour) : "—";
+    if (prayer.name === "Dhuhr" && hasJumuah) {
+      const khutbah = displayClock(khutbahEvent?.time ?? prayer.time, use24Hour);
+      const jumuahIqama = jumuahIqamaEvent ? displayClock(jumuahIqamaEvent.time, use24Hour) : "—";
       rows.push("Jumu'ah: " + khutbah + " [" + jumuahIqama + "]");
     }
   }
@@ -290,6 +297,13 @@ export default class SalahPlugin extends Plugin {
   private scheduleRefreshSequence = 0;
   private loadingLocation = false;
   private notificationAudioContext: AudioContext | null = null;
+  private settingsWriter!: CoalescedWriter<Settings>;
+  private refreshDebounceTimer = 0;
+  private refreshFailureNotified = false;
+  private settingsRevision = 0;
+  private eventsCache: { schedule: Schedule; revision: number; events: TimelineEvent[] } | null = null;
+  private lastStatusTooltip = "";
+  private unloaded = false;
 
   /** Register commands and UI, then defer the first network work until layout is ready. */
   async onload(): Promise<void> {
@@ -342,6 +356,19 @@ export default class SalahPlugin extends Plugin {
     this.settings.notifiedTimeKeys = [...(this.settings.notifiedTimeKeys ?? [])];
     this.settings.eventNotifications = { ...(this.settings.eventNotifications ?? {}) };
 
+    // Coalesce rapid text/slider changes and serialize writes so an older save
+    // can never finish after a newer one. The writer reads live state at write
+    // time, so the most recent settings always win.
+    this.settingsWriter = new CoalescedWriter<Settings>({
+      save: value => this.saveData(value),
+      read: () => this.settings,
+      timers: {
+        setTimeout: (callback, delay) => window.setTimeout(callback, delay),
+        clearTimeout: handle => window.clearTimeout(handle as number),
+      },
+      onError: error => console.error("Salah & Hijri Times: couldn't save settings.", error),
+    });
+
     this.statusBar = this.addStatusBarItem();
     this.statusBar.addClass("salah-hijri-status");
     // Obsidian's `onClickEvent()` binds BOTH "click" and "auxclick". A right
@@ -378,6 +405,7 @@ export default class SalahPlugin extends Plugin {
         this.settings,
         this.schedule?.hijriNumeric,
         () => void this.persistSettings(),
+        this.schedule?.timezone,
       ).open(),
     });
     this.addCommand({
@@ -397,18 +425,50 @@ export default class SalahPlugin extends Plugin {
 
   /** Release timers and audio state when the plugin is disabled or reloaded. */
   onunload(): void {
+    this.unloaded = true;
     window.clearTimeout(this.minuteTimer);
     window.clearInterval(this.refreshTimer);
+    window.clearTimeout(this.refreshDebounceTimer);
+    this.refreshDebounceTimer = 0;
+    this.eventsCache = null;
+    this.settingsWriter?.dispose().catch((error: unknown) => {
+      console.error("Salah & Hijri Times: couldn't flush pending settings.", error);
+    });
     if (this.notificationAudioContext) void this.notificationAudioContext.close();
   }
 
-  /** Detect location only when none is saved; otherwise refresh the existing location. */
+  /** Detect location only when none is saved; otherwise restore the cache and refresh. */
   async initialize(): Promise<void> {
     if (!this.settings.coordinates) {
       await this.detectAgain();
       return;
     }
+    this.restoreCachedSchedule();
     await this.refreshSchedule();
+  }
+
+  /**
+   * Show the last successful schedule immediately, before the network request.
+   *
+   * The cache is only accepted for the same location, calculation method, and
+   * location-local day. Restoring it does not reset notification history, so a
+   * loop through `tick()` cannot duplicate notices that already fired.
+   */
+  private restoreCachedSchedule(): boolean {
+    const cached = usableCachedSchedule(this.settings.cachedSchedule, {
+      coordinates: this.settings.coordinates,
+      calculationMethod: this.settings.calculationMethod,
+    });
+    if (!cached) {
+      if (this.settings.cachedSchedule) {
+        this.settings.cachedSchedule = null;
+        this.settingsWriter.schedule();
+      }
+      return false;
+    }
+    this.schedule = cached.schedule;
+    this.tick();
+    return true;
   }
 
   async detectAgain(announceSuccess = true): Promise<void> {
@@ -418,7 +478,9 @@ export default class SalahPlugin extends Plugin {
       const result = await detectLocation(announceSuccess);
       this.settings.coordinates = result.coordinates;
       this.settings.locationName = result.name;
-      await this.saveData(this.settings);
+      this.settings.cachedSchedule = null;
+      this.settingsRevision++;
+      await this.flushSettings();
       await this.refreshSchedule();
     } catch (error) {
       console.warn("Salah & Hijri Times location lookup failed.", error);
@@ -457,7 +519,9 @@ export default class SalahPlugin extends Plugin {
       new Notice("Choose or enter a location before refreshing prayer times.", 10_000);
       return;
     }
-    if (await this.refreshSchedule()) new Notice("Prayer and Hijri times refreshed.", 10_000);
+    this.cancelQueuedRefresh();
+    await this.flushSettings();
+    if (await this.refreshSchedule(false)) new Notice("Prayer and Hijri times refreshed.", 10_000);
   }
 
   async setLocation(coordinates: { latitude: number; longitude: number }, name: string): Promise<void> {
@@ -467,7 +531,9 @@ export default class SalahPlugin extends Plugin {
     }
     this.settings.coordinates = coordinates;
     this.settings.locationName = name || "Manual location";
-    await this.saveData(this.settings);
+    this.settings.cachedSchedule = null;
+    this.settingsRevision++;
+    await this.flushSettings();
     await this.refreshSchedule();
     new Notice("Location saved.", 10_000);
   }
@@ -476,44 +542,120 @@ export default class SalahPlugin extends Plugin {
     if (this.statusBar) this.statusBar.toggleClass("salah-status-hidden", !this.settings.statusBarVisible);
   }
 
+  /** Flush settings without letting a disk error break the UI or a refresh. */
+  private async flushSettings(): Promise<void> {
+    try {
+      await this.settingsWriter.flush();
+    } catch (error) {
+      console.error("Salah & Hijri Times: couldn't save settings.", error);
+    }
+  }
+
+  /** Persist immediately (discrete controls such as toggles and dropdowns). */
   async persistSettings(): Promise<void> {
-    await this.saveData(this.settings);
+    this.settingsRevision++;
+    await this.flushSettings();
     this.applyStatusBarVisibility();
     this.renderStatus();
   }
 
+  /** Persist immediately, then fetch a new schedule (discrete controls). */
   async saveAndRefresh(): Promise<void> {
-    await this.saveData(this.settings);
+    this.cancelQueuedRefresh();
+    this.settingsRevision++;
+    this.settings.cachedSchedule = null;
+    await this.flushSettings();
     await this.refreshSchedule();
   }
 
-  /** Fetch the current schedule and re-arm the independent slower refresh timer. */
-  async refreshSchedule(): Promise<boolean> {
+  /**
+   * Debounce a settings change.
+   *
+   * Text fields, sliders, and colour pickers call this instead of saving on
+   * every event. `refresh` adds a separate debounced schedule refresh, so
+   * several offset edits produce one request after typing stops.
+   */
+  queueSettingsChange(refresh = false): void {
+    this.settingsRevision++;
+    this.settingsWriter.schedule();
+    if (!refresh) {
+      // Template, threshold, and colour edits are visible immediately.
+      this.renderStatus();
+      return;
+    }
+    // A pending fetch may not finish before the app closes; never restore a
+    // schedule that predates these settings on the next startup.
+    this.settings.cachedSchedule = null;
+    window.clearTimeout(this.refreshDebounceTimer);
+    this.refreshDebounceTimer = window.setTimeout(() => {
+      this.refreshDebounceTimer = 0;
+      void this.refreshSchedule();
+    }, 450);
+  }
+
+  /** Cancel a debounced refresh when an immediate refresh replaces it. */
+  private cancelQueuedRefresh(): void {
+    if (!this.refreshDebounceTimer) return;
+    window.clearTimeout(this.refreshDebounceTimer);
+    this.refreshDebounceTimer = 0;
+  }
+
+  /** Re-arm the independent background refresh timer after success or failure. */
+  private armRefreshTimer(): void {
+    window.clearInterval(this.refreshTimer);
+    this.refreshTimer = window.setInterval(
+      () => void this.refreshSchedule(),
+      Math.max(5, this.settings.refreshMinutes) * 60_000,
+    );
+  }
+
+  /**
+   * Fetch the current schedule and re-arm the independent slower refresh timer.
+   *
+   * The timer is armed in both success and failure paths so an offline startup
+   * retries automatically. Failures notify once per outage; recovery notifies
+   * once unless the caller is an explicit manual refresh with its own notice.
+   */
+  async refreshSchedule(announceRecovery = true): Promise<boolean> {
     const coordinates = this.settings.coordinates;
     if (!coordinates) return false;
     const sequence = ++this.scheduleRefreshSequence;
     const settings: Settings = { ...this.settings, coordinates: { ...coordinates } };
     try {
       const schedule = await loadSchedule(settings);
-      if (sequence !== this.scheduleRefreshSequence) return false;
+      if (this.unloaded || sequence !== this.scheduleRefreshSequence) return false;
       this.schedule = schedule;
+      this.settings.cachedSchedule = {
+        schedule,
+        fetchedAt: Date.now(),
+        locationDate: schedule.localDate ?? dateAtLocation(new Date(), schedule.timezone),
+        coordinates: { ...coordinates },
+        calculationMethod: settings.calculationMethod,
+      };
+      this.eventsCache = null;
+      this.settingsWriter.schedule();
       this.tick();
-      window.clearInterval(this.refreshTimer);
-      this.refreshTimer = window.setInterval(
-        () => void this.refreshSchedule(),
-        Math.max(5, this.settings.refreshMinutes) * 60_000,
-      );
+      this.armRefreshTimer();
+      if (this.refreshFailureNotified) {
+        this.refreshFailureNotified = false;
+        if (announceRecovery) new Notice("Prayer and Hijri times refreshed after a connection problem.", 10_000);
+      }
       return true;
     } catch (error) {
-      if (sequence !== this.scheduleRefreshSequence) return false;
-      new Notice("Couldn't refresh prayer times: " + (error instanceof Error ? error.message : "unknown error"), 10_000);
+      if (this.unloaded || sequence !== this.scheduleRefreshSequence) return false;
+      this.armRefreshTimer();
       this.renderStatus();
+      if (!this.refreshFailureNotified) {
+        this.refreshFailureNotified = true;
+        new Notice("Couldn't refresh prayer times: " + (error instanceof Error ? error.message : "unknown error"), 10_000);
+      }
       return false;
     }
   }
 
   /** Align countdown updates to minute boundaries and check due notifications. */
   tick(): void {
+    if (this.unloaded) return;
     this.renderStatus();
     this.checkNotifications();
     this.checkHijriMonthReminder();
@@ -525,14 +667,13 @@ export default class SalahPlugin extends Plugin {
   checkNotifications(): void {
     if (!this.schedule || !this.settings.notificationsEnabled) return;
     const now = new Date();
-    const nowMinute = now.getHours() * 60 + now.getMinutes();
-    const events = buildConfiguredEvents(this.schedule, this.settings);
-    const seen = new Set(this.settings.notifiedTimeKeys || []);
-    const messages: string[] = [];
+    const timeZone = this.schedule.timezone;
+    const nowDateKey = locationDateKey(now, timeZone);
+    const nowMinute = minutesAtLocation(now, timeZone);
+    const events = this.getConfiguredEvents();
+    const ledger = new NotificationLedger(this.settings.notifiedTimeKeys || []);
     const remember = (key: string, message: string): void => {
-      if (seen.has(key)) return;
-      seen.add(key);
-      messages.push(message);
+      ledger.remember(key, message);
     };
     for (const event of events) {
       const eventMinute = parseTime(event.time);
@@ -540,33 +681,33 @@ export default class SalahPlugin extends Plugin {
       const isIqama = event.kind === "iqama";
       const rule = this.settings.eventNotifications[eventNotificationKey(event)] ?? { reached: true, advance: true };
       const lead = isIqama ? this.settings.iqamaReminderMinutes : this.settings.prayerReminderMinutes;
-      const target = new Date(now);
-      target.setHours(Math.floor(eventMinute / 60), eventMinute % 60, 0, 0);
-      if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
-      const eventDate = this.dateKey(target);
       if (rule.reached && eventMinute === nowMinute) {
         remember(
-          this.dateKey(now) + "|reached|" + event.kind + "|" + event.name + "|" + event.time,
+          nowDateKey + "|reached|" + event.kind + "|" + event.name + "|" + event.time,
           event.name + " time reached (" + clock(event.time) + ")",
         );
       }
-      if (rule.advance && lead > 0 && Math.ceil((target.getTime() - now.getTime()) / 60_000) === lead) {
-        remember(
-          eventDate + "|before-" + lead + "|" + event.kind + "|" + event.name + "|" + event.time,
-          lead + " minute" + (lead === 1 ? "" : "s") + " until " + event.name + " (" + clock(event.time) + ")",
-        );
+      if (rule.advance && lead > 0) {
+        // Only resolve the next instant when an advance notice can actually fire.
+        const target = nextOccurrenceInstant(eventMinute, now, timeZone);
+        if (Math.ceil((target.getTime() - now.getTime()) / 60_000) === lead) {
+          remember(
+            locationDateKey(target, timeZone) + "|before-" + lead + "|" + event.kind + "|" + event.name + "|" + event.time,
+            lead + " minute" + (lead === 1 ? "" : "s") + " until " + event.name + " (" + clock(event.time) + ")",
+          );
+        }
       }
     }
-    this.collectSpecialDayMessages(now, remember);
-    if (messages.length === 0) return;
-    this.settings.notifiedTimeKeys = [...seen].slice(-200);
-    void this.saveData(this.settings).catch((error: unknown) => console.error("Couldn't save notification history.", error));
-    new Notice(messages.join("\n"), 10_000);
+    this.collectSpecialDayMessages(nowDateKey, remember);
+    if (ledger.notifications.length === 0) return;
+    this.settings.notifiedTimeKeys = ledger.keys();
+    void this.settingsWriter.flush().catch((error: unknown) => console.error("Couldn't save notification history.", error));
+    new Notice(ledger.notifications.join("\n"), 10_000);
     if (this.settings.notificationSound) this.playNotificationSound();
   }
 
   /** Add one notice per enabled Islamic-calendar event on its scheduled day. */
-  private collectSpecialDayMessages(now: Date, remember: (key: string, message: string) => void): void {
+  private collectSpecialDayMessages(nowDateKey: string, remember: (key: string, message: string) => void): void {
     if (!this.schedule) return;
     const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(this.schedule.hijriNumeric);
     if (!match) return;
@@ -578,7 +719,7 @@ export default class SalahPlugin extends Plugin {
       const rule = this.settings.eventNotifications["calendar|" + definition.id] ?? { reached: true, advance: false };
       if (!rule.reached) continue;
       remember(
-        this.dateKey(now) + "|calendar|" + definition.id + "|" + day,
+        nowDateKey + "|calendar|" + definition.id + "|" + day,
         specialDayNotice(definition, day, HIJRI_MONTH_NAMES[month - 1]),
       );
     }
@@ -593,7 +734,7 @@ export default class SalahPlugin extends Plugin {
     if (!this.schedule) return;
     const key = shouldShowHijriMonthReminder(
       this.schedule.hijriNumeric,
-      new Date().getHours(),
+      Math.floor(minutesAtLocation(new Date(), this.schedule.timezone) / 60),
       this.settings.newHijriMonthReminder,
       this.settings.lastHijriMonthReminderKey,
     );
@@ -631,10 +772,6 @@ export default class SalahPlugin extends Plugin {
       void this.persistSettings().then(() => new Notice("You can toggle this back on in the settings.", 10_000));
       notice.hide();
     });
-  }
-
-  dateKey(date: Date): string {
-    return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
   }
 
   /** Reuse one lightweight AudioContext so a user gesture can unlock mobile audio. */
@@ -677,23 +814,48 @@ export default class SalahPlugin extends Plugin {
     }
   }
 
+  /** Reuse one event list per schedule object and settings revision. */
+  private getConfiguredEvents(): TimelineEvent[] {
+    if (!this.schedule) return [];
+    const cached = this.eventsCache;
+    if (cached && cached.schedule === this.schedule && cached.revision === this.settingsRevision) return cached.events;
+    const events = buildConfiguredEvents(this.schedule, this.settings);
+    this.eventsCache = { schedule: this.schedule, revision: this.settingsRevision, events };
+    return events;
+  }
+
   /** Render the template and hover schedule from one current schedule snapshot. */
   renderStatus(): void {
     if (!this.statusBar) return;
     if (!this.schedule) {
       this.statusBar.setText("Salah: set location");
+      if (this.lastStatusTooltip) {
+        this.statusBar.title = "";
+        this.lastStatusTooltip = "";
+      }
       return;
     }
-    const events = buildConfiguredEvents(this.schedule, this.settings);
-    const next = nextEvent(events, new Date());
-    if (!next) return;
+    const events = this.getConfiguredEvents();
+    const next = nextEvent(events, new Date(), this.schedule.timezone);
+    if (!next) {
+      this.statusBar.setText("Salah: no upcoming time");
+      if (this.lastStatusTooltip) {
+        this.statusBar.title = "";
+        this.lastStatusTooltip = "";
+      }
+      return;
+    }
     const template = this.settings.statusTemplate || DEFAULTS.statusTemplate;
     const minutesLeft = Math.floor(next.delta / 60_000);
     let color = this.settings.countdownNormalUsesTheme ? "" : this.settings.countdownNormalColor;
     if (minutesLeft <= this.settings.countdownRedMinutes) color = this.settings.countdownRedColor;
     else if (minutesLeft < this.settings.countdownNormalMinutes) color = this.settings.countdownOrangeColor;
     renderStatusTemplate(this.statusBar, template, next, this.schedule, color, this.settings.use24HourTime);
-    this.statusBar.title = scheduleLines(this.schedule, events, this.settings).join("\n");
+    const tooltip = scheduleLines(this.schedule, events, this.settings).join("\n");
+    if (tooltip !== this.lastStatusTooltip) {
+      this.statusBar.title = tooltip;
+      this.lastStatusTooltip = tooltip;
+    }
   }
 
   /**
@@ -731,8 +893,7 @@ export default class SalahPlugin extends Plugin {
       new Notice("Prayer schedule unavailable. Set a location in plugin settings.", 10_000);
       return;
     }
-    const events = buildConfiguredEvents(this.schedule, this.settings);
-    new ScheduleModal(this.app, this.schedule, events, this.settings, (commandId) => this.executeCommand(commandId)).open();
+    new ScheduleModal(this.app, this.schedule, this.getConfiguredEvents(), this.settings, (commandId) => this.executeCommand(commandId)).open();
   }
 }
 
@@ -761,9 +922,9 @@ class ScheduleModal extends Modal {
     const table = this.contentEl.createEl("table", { cls: "salah-schedule-table" });
     const body = table.createEl("tbody");
     const use24Hour = this.settings.use24HourTime;
-    const jumuah = this.schedule.weekday === 5 && this.settings.jumuah.enabled
-      ? resolveJumuahTimes(this.settings.jumuah, this.schedule.prayers)
-      : null;
+    const khutbahEvent = this.events.find((event) => event.kind !== "custom" && event.name === "Khutbah");
+    const jumuahIqamaEvent = this.events.find((event) => event.kind !== "custom" && event.name === "Jumu'ah Iqama");
+    const hasJumuah = this.schedule.weekday === 5 && this.settings.jumuah.enabled && Boolean(khutbahEvent || jumuahIqamaEvent);
     for (const prayer of this.schedule.prayers) {
       const row = body.createEl("tr", { cls: "salah-schedule-row" });
       const label = row.createEl("th", {
@@ -781,15 +942,15 @@ class ScheduleModal extends Modal {
       });
 
       // Keep Dhuhr visible and add a separate orange Jumu'ah row after it.
-      if (prayer.name === "Dhuhr" && jumuah && (jumuah.khutbah || jumuah.iqama)) {
+      if (prayer.name === "Dhuhr" && hasJumuah) {
         const jumuahRow = body.createEl("tr", { cls: "salah-schedule-row salah-schedule-jumuah" });
         const jumuahLabel = jumuahRow.createEl("th", { cls: "salah-schedule-name", text: "Jumu'ah" });
         jumuahLabel.setAttr("scope", "row");
         jumuahRow.createEl("td", { cls: "salah-schedule-colon", text: ":" });
-        jumuahRow.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(jumuah.khutbah ?? prayer.time, use24Hour) });
+        jumuahRow.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(khutbahEvent?.time ?? prayer.time, use24Hour) });
         jumuahRow.createEl("td", {
           cls: "salah-schedule-iqama-time",
-          text: "[" + (jumuah.iqama ? displayClock(jumuah.iqama, use24Hour) : "—") + "]",
+          text: "[" + (jumuahIqamaEvent ? displayClock(jumuahIqamaEvent.time, use24Hour) : "—") + "]",
         });
       }
     }
@@ -1161,12 +1322,52 @@ class EventNotificationModal extends Modal {
  *   fallbacks in `styles.css` together.
  */
 class TimePickerModal extends Modal {
+  private animationFrames = new Set<number>();
+  private timers = new Set<number>();
+
   constructor(
     app: App,
     private readonly initial: string,
     private readonly onChoose: (value: string) => void,
   ) {
     super(app);
+  }
+
+  /** Track scheduled callbacks so none run after the modal closes. */
+  private scheduleFrame(callback: () => void): number {
+    const id = window.requestAnimationFrame(() => {
+      this.animationFrames.delete(id);
+      callback();
+    });
+    this.animationFrames.add(id);
+    return id;
+  }
+
+  private cancelFrame(id: number): void {
+    window.cancelAnimationFrame(id);
+    this.animationFrames.delete(id);
+  }
+
+  private scheduleTimer(callback: () => void, delay: number): number {
+    const id = window.setTimeout(() => {
+      this.timers.delete(id);
+      callback();
+    }, delay);
+    this.timers.add(id);
+    return id;
+  }
+
+  private cancelTimer(id: number): void {
+    window.clearTimeout(id);
+    this.timers.delete(id);
+  }
+
+  onClose(): void {
+    for (const id of this.animationFrames) window.cancelAnimationFrame(id);
+    for (const id of this.timers) window.clearTimeout(id);
+    this.animationFrames.clear();
+    this.timers.clear();
+    super.onClose();
   }
 
   onOpen(): void {
@@ -1268,15 +1469,15 @@ class TimePickerModal extends Modal {
       // Native scrolling (trackpad/touch/keyboard scroll) can stop between rows.
       // Preview the nearest selection while it moves, then snap after it settles.
       element.addEventListener("scroll", () => {
-        window.cancelAnimationFrame(frame);
-        frame = window.requestAnimationFrame(() => {
+        this.cancelFrame(frame);
+        frame = this.scheduleFrame(() => {
           const index = nearestIndex(element);
           updateSelection(itemsIn(element), index);
           onIndex(index);
           syncPeriod();
         });
-        window.clearTimeout(settleTimer);
-        settleTimer = window.setTimeout(() => applyIndex(nearestIndex(element)), 90);
+        this.cancelTimer(settleTimer);
+        settleTimer = this.scheduleTimer(() => applyIndex(nearestIndex(element)), 90);
       }, { passive: true });
       element.addEventListener("keydown", (event: KeyboardEvent) => {
         if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -1300,7 +1501,7 @@ class TimePickerModal extends Modal {
       format.textContent = is12Hour ? "12-hour" : "24-hour";
       renderHours();
       syncPeriod();
-      window.requestAnimationFrame(() => alignWheel(hours, hourIndex()));
+      this.scheduleFrame(() => alignWheel(hours, hourIndex()));
     });
     renderHours();
     syncPeriod();
@@ -1316,8 +1517,8 @@ class TimePickerModal extends Modal {
       alignWheel(minutes, minute);
       picker.addClass("is-ready");
     };
-    window.requestAnimationFrame(() => window.requestAnimationFrame(revealWheels));
-    window.setTimeout(revealWheels, 120);
+    this.scheduleFrame(() => this.scheduleFrame(revealWheels));
+    this.scheduleTimer(revealWheels, 120);
     new Setting(this.contentEl)
       .addButton((button) => addButtonIcon(button.setButtonText("Use time").setCta(), "check").onClick(() => {
         this.onChoose(String(hour24).padStart(2, "0") + ":" + String(minute).padStart(2, "0"));
@@ -1482,7 +1683,7 @@ class SalahSettingsTab extends PluginSettingTab {
           const offset = Number(value);
           if (Number.isInteger(offset) && Math.abs(offset) <= 30) {
             this.plugin.settings.hijriOffset = offset;
-            void this.plugin.saveAndRefresh();
+            this.plugin.queueSettingsChange(true);
           }
         });
         hijriState.input = text.inputEl;
@@ -1508,7 +1709,7 @@ class SalahSettingsTab extends PluginSettingTab {
                 ...this.plugin.settings.prayerTimeOffsets,
                 [prayer]: offset,
               };
-              void this.plugin.saveAndRefresh();
+              this.plugin.queueSettingsChange(true);
             }
           }));
     }
@@ -1563,7 +1764,7 @@ class SalahSettingsTab extends PluginSettingTab {
           .setValue(this.plugin.settings.statusTemplate || DEFAULTS.statusTemplate)
           .onChange((value) => {
             this.plugin.settings.statusTemplate = value;
-            void this.plugin.persistSettings();
+            this.plugin.queueSettingsChange(false);
           });
         text.inputEl.rows = 3;
         text.inputEl.addClass("salah-template-input");
@@ -1612,7 +1813,7 @@ class SalahSettingsTab extends PluginSettingTab {
       .setName("Notification volume")
       .addSlider((slider) => slider.setLimits(0, 100, 5).setValue(this.plugin.settings.notificationVolume).onChange((value) => {
         this.plugin.settings.notificationVolume = value;
-        void this.plugin.persistSettings();
+        this.plugin.queueSettingsChange(false);
       }))
       .addButton((button) => addButtonIcon(button.setButtonText("Test sound"), "volume-2").onClick(() => this.plugin.playNotificationSound()));
     new Setting(container)
@@ -1647,7 +1848,7 @@ class SalahSettingsTab extends PluginSettingTab {
         const minutes = Number(value);
         if (Number.isInteger(minutes) && minutes >= 5) {
           this.plugin.settings.refreshMinutes = minutes;
-          void this.plugin.saveAndRefresh();
+          this.plugin.queueSettingsChange(true);
         }
       }));
     new Setting(container)
@@ -1691,7 +1892,7 @@ class SalahSettingsTab extends PluginSettingTab {
     const minutes = Number(value);
     if (!Number.isInteger(minutes) || minutes < min || minutes > max) return;
     this.plugin.settings[key] = minutes;
-    void this.plugin.persistSettings();
+    this.plugin.queueSettingsChange(false);
   }
 
   addColorSetting(container: HTMLElement, label: string, key: ColorSettingKey): void {
@@ -1704,7 +1905,7 @@ class SalahSettingsTab extends PluginSettingTab {
       .setName(label)
       .addColorPicker((picker) => picker.setValue(this.plugin.settings[key] || defaults[key]).onChange((color) => {
         this.plugin.settings[key] = color;
-        void this.plugin.persistSettings();
+        this.plugin.queueSettingsChange(false);
       }));
   }
 

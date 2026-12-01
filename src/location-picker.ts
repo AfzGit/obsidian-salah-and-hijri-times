@@ -16,11 +16,30 @@ type GeocodingResponse = { results?: GeocodedPlace[] };
 /** Searchable place picker; sequence numbers discard stale results after newer input. */
 export class LocationSearchModal extends SuggestModal<GeocodedPlace> {
   private searchVersion = 0;
+  private debounceTimer = 0;
+  private resolveDebounce: (() => void) | null = null;
 
   constructor(app: App, private readonly onChoose: (place: GeocodedPlace) => void) {
     super(app);
     this.setPlaceholder("Search for a city, town, or postal code");
     this.emptyStateText = "Type at least two characters to search.";
+  }
+
+  /**
+   * Trailing debounce for input. Starting a newer query resolves the previous
+   * wait immediately so superseded `getSuggestions()` calls cannot pile up.
+   */
+  private waitForDebounce(): Promise<void> {
+    if (this.debounceTimer) window.clearTimeout(this.debounceTimer);
+    this.resolveDebounce?.();
+    return new Promise(resolve => {
+      this.resolveDebounce = resolve;
+      this.debounceTimer = window.setTimeout(() => {
+        this.debounceTimer = 0;
+        if (this.resolveDebounce === resolve) this.resolveDebounce = null;
+        resolve();
+      }, 150);
+    });
   }
 
   /** Debounce the remote search, then validate its results before displaying them. */
@@ -29,7 +48,7 @@ export class LocationSearchModal extends SuggestModal<GeocodedPlace> {
     const version = ++this.searchVersion;
     if (term.length < 2) return [];
 
-    await new Promise(resolve => window.setTimeout(resolve, 250));
+    await this.waitForDebounce();
     if (version !== this.searchVersion) return [];
 
     const params = new URLSearchParams({ name: term, count: "12", language: "en", format: "json" });
@@ -47,6 +66,17 @@ export class LocationSearchModal extends SuggestModal<GeocodedPlace> {
       console.warn("Location search failed.", error);
       return [];
     }
+  }
+
+  onClose(): void {
+    super.onClose();
+    this.searchVersion++;
+    if (this.debounceTimer) {
+      window.clearTimeout(this.debounceTimer);
+      this.debounceTimer = 0;
+    }
+    this.resolveDebounce?.();
+    this.resolveDebounce = null;
   }
 
   renderSuggestion(place: GeocodedPlace, element: HTMLElement) {

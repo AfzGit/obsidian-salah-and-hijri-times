@@ -1,9 +1,14 @@
 import type { Schedule } from "./types";
-import { countdown, clock, formatTime, parseTime } from "./time";
-
-export interface UpcomingEvent { name: string; time: string; delta: number }
+import { countdown, formatClock, parseTime } from "./time";
+import type { UpcomingEvent } from "./time";
 
 const TOKEN = /\{([a-z]+(?::[a-z/]+)?)\}/gi;
+
+/** Parse once instead of running the same regex twice in a ternary. */
+function formatTimeOrClock(value: string, use24Hour: boolean): string {
+  const minutes = parseTime(value);
+  return minutes === null ? value : formatClock(minutes, use24Hour);
+}
 
 /** Render user-authored text safely and color only countdown tokens. */
 export function renderStatusTemplate(
@@ -16,7 +21,7 @@ export function renderStatusTemplate(
 ): void {
   const values: Record<string, string> = {
     next: next.name,
-    time: use24Hour && parseTime(next.time) !== null ? formatTime(parseTime(next.time)!) : clock(next.time),
+    time: formatTimeOrClock(next.time, use24Hour),
     countdown: countdown(next.delta),
     hijri: schedule.hijriNumeric,
     "hijri:dd/mm/yyyy": schedule.hijriNumeric,

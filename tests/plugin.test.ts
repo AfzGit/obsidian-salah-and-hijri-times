@@ -1,8 +1,27 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { countdown, formatTime, nextEvent, parseTime } from "../src/time";
-import { dateAtLocation, hijriAdjustmentForNow, minutesAtLocation, shiftGregorianDate } from "../src/hijri-date";
-import { calculateLastThird, calculateMidnight, fastingMarkers, mapCalendarDates, parseCalendarDate, type CalendarApiDate } from "../src/calendar-data";
+import { countdown, formatClock, formatTime, nextEvent, nextOccurrenceInstant, parseTime } from "../src/time";
+import {
+  dateAtLocation,
+  hijriAdjustmentForNow,
+  locationDateKey,
+  locationDateParts,
+  minutesAtLocation,
+  shiftGregorianDate,
+  zonedDateTimeToInstant,
+} from "../src/hijri-date";
+import {
+  calendarDateKey,
+  calculateLastThird,
+  calculateMidnight,
+  fastingMarkers,
+  mapCalendarDates,
+  nightTimeFromMinutes,
+  normalizeCalendarDateKey,
+  parseCalendarDate,
+  type CalendarApiDate,
+  type CalendarEntry,
+} from "../src/calendar-data";
 import { buildConfiguredEvents } from "../src/schedule-events";
 import { jumuahRuleForSelection, resolveJumuahTimes } from "../src/jumuah";
 import {
@@ -18,7 +37,17 @@ import {
 import { shouldShowHijriMonthReminder } from "../src/hijri-reminders";
 import { parseIpLocation, validCoordinates } from "../src/coordinates";
 import { TIME_WHEEL_ROW_HEIGHT, TIME_WHEEL_SPACER_ROWS, TIME_WHEEL_VISIBLE_ROWS, clampTimeWheelIndex, timeWheelIndexFromScroll, timeWheelScrollTop } from "../src/time-wheel";
-import type { CalendarHighlightSettings, JumuahSettings, Schedule, Settings } from "../src/types";
+import type { CachedSchedule, CalendarHighlightSettings, JumuahSettings, Schedule, Settings } from "../src/types";
+import { CoalescedWriter, type WriterTimers } from "../src/persistence";
+import {
+  LruCache,
+  RequestCache,
+  calendarMonthCacheKey,
+  relabelGregorianMonth,
+  relabelHijriMonth,
+} from "../src/calendar-cache";
+import { isValidSchedule, usableCachedSchedule } from "../src/schedule-cache";
+import { NotificationLedger } from "../src/notification-ledger";
 
 describe("clock and countdown math", () => {
   it("validates 24-hour times", () => {
@@ -147,7 +176,7 @@ describe("calendar data and fasting markers", () => {
 describe("configured prayer events", () => {
   const schedule: Schedule = {
     prayers: [{ name: "Fajr", time: "05:00" }, { name: "Sunrise", time: "06:00" }, { name: "Dhuhr", time: "12:00" }, { name: "Asr", time: "15:00" }, { name: "Maghrib", time: "18:00" }, { name: "Isha", time: "20:00" }, { name: "Midnight", time: "23:30" }, { name: "Tahajjud", time: "02:00" }],
-    hijriDate: "1 Ramadan 1447 AH", hijriNumeric: "01/09/1447", hijriMonth: "09", maghrib: "18:00", locationName: "Test", weekday: 1,
+    hijriDate: "1 Ramadan 1447 AH", hijriNumeric: "01/09/1447", hijriMonth: "09", locationName: "Test", weekday: 1,
   };
   const settings: Settings = {
     coordinates: null, locationName: "Test", calculationMethod: 1, hijriOffset: 0, hijriRollover: "maghrib", calendarMonthStyle: "hijri", refreshMinutes: 30,
@@ -275,7 +304,7 @@ describe("Jumu'ah times", () => {
 describe("Friday schedule events", () => {
   const prayers = [{ name: "Fajr", time: "05:00" }, { name: "Sunrise", time: "06:00" }, { name: "Dhuhr", time: "12:00" }, { name: "Asr", time: "15:00" }, { name: "Maghrib", time: "18:00" }, { name: "Isha", time: "20:00" }];
   const schedule: Schedule = {
-    prayers, hijriDate: "1 Ramadan 1447 AH", hijriNumeric: "01/09/1447", hijriMonth: "09", maghrib: "18:00", locationName: "Test", weekday: 5,
+    prayers, hijriDate: "1 Ramadan 1447 AH", hijriNumeric: "01/09/1447", hijriMonth: "09", locationName: "Test", weekday: 5,
   };
   const base = {
     coordinates: null, locationName: "Test", calculationMethod: 1, hijriOffset: 0, hijriRollover: "maghrib" as const, calendarMonthStyle: "hijri" as const, refreshMinutes: 30,
@@ -412,5 +441,369 @@ describe("calendar event navigation", () => {
   it("moves across Hijri year boundaries", () => {
     assert.deepEqual(findSpecialEventDate({ year: 1449, month: 12, day: 13 }, 1), { year: 1450, month: 1, day: 1 });
     assert.deepEqual(findSpecialEventDate({ year: 1450, month: 1, day: 1 }, -1), { year: 1449, month: 12, day: 11 });
+  });
+});
+
+class ManualTimers implements WriterTimers {
+  private nextId = 0;
+  private readonly jobs = new Map<number, () => void>();
+
+  setTimeout(callback: () => void): unknown {
+    const id = ++this.nextId;
+    this.jobs.set(id, callback);
+    return id;
+  }
+
+  clearTimeout(handle: unknown): void {
+    this.jobs.delete(handle as number);
+  }
+
+  get pending(): number {
+    return this.jobs.size;
+  }
+
+  runAll(): void {
+    const jobs = Array.from(this.jobs.values());
+    this.jobs.clear();
+    for (const job of jobs) job();
+  }
+}
+
+const settleAsync = async (): Promise<void> => {
+  for (let turn = 0; turn < 8; turn++) await Promise.resolve();
+};
+
+describe("coalesced settings persistence", () => {
+  it("debounces writes and persists the latest state", async () => {
+    const state = { value: 1 };
+    const saved: number[] = [];
+    const timers = new ManualTimers();
+    const writer = new CoalescedWriter({
+      read: () => state,
+      save: async value => { saved.push(value.value); },
+      delay: 400,
+      timers,
+    });
+
+    writer.schedule();
+    state.value = 2;
+    writer.schedule();
+    assert.equal(timers.pending, 1);
+    assert.deepEqual(saved, []);
+
+    timers.runAll();
+    await settleAsync();
+    assert.deepEqual(saved, [2]);
+    assert.equal(timers.pending, 0);
+  });
+
+  it("skips a write when nothing changed", async () => {
+    let saves = 0;
+    const writer = new CoalescedWriter({
+      read: () => ({ value: 1 }),
+      save: async () => { saves++; },
+      delay: 10,
+      timers: new ManualTimers(),
+    });
+
+    await writer.flush();
+    await writer.flush();
+    await writer.flush();
+    assert.equal(saves, 1);
+  });
+
+  it("serializes in-flight writes so older snapshots cannot finish last", async () => {
+    const state = { value: 1 };
+    const started: number[] = [];
+    const finished: number[] = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
+    const writer = new CoalescedWriter({
+      read: () => state,
+      save: async value => {
+        started.push(value.value);
+        if (value.value === 1) await firstGate;
+        finished.push(value.value);
+      },
+      delay: 10,
+      timers: new ManualTimers(),
+    });
+
+    const firstFlush = writer.flush();
+    await settleAsync();
+    assert.deepEqual(started, [1]);
+
+    state.value = 2;
+    const secondFlush = writer.flush();
+    await settleAsync();
+    assert.deepEqual(started, [1]);
+
+    releaseFirst();
+    await Promise.all([firstFlush, secondFlush]);
+    assert.deepEqual(finished, [1, 2]);
+  });
+
+  it("flushes pending state on dispose and rejects further schedules", async () => {
+    const state = { value: 1 };
+    const saved: number[] = [];
+    const writer = new CoalescedWriter({
+      read: () => state,
+      save: async value => { saved.push(value.value); },
+      delay: 400,
+      timers: new ManualTimers(),
+    });
+
+    writer.schedule();
+    state.value = 5;
+    await writer.dispose();
+    assert.deepEqual(saved, [5]);
+
+    writer.schedule();
+    await settleAsync();
+    assert.deepEqual(saved, [5]);
+  });
+
+  it("keeps the write chain usable after a failed save", async () => {
+    let attempts = 0;
+    const writer = new CoalescedWriter({
+      read: () => ({ value: 1 }),
+      save: async () => {
+        attempts++;
+        if (attempts === 1) throw new Error("disk full");
+      },
+      delay: 10,
+      timers: new ManualTimers(),
+    });
+
+    await assert.rejects(writer.flush(), /disk full/);
+    await writer.flush();
+    assert.equal(attempts, 2);
+  });
+});
+
+describe("calendar cache and shifted dates", () => {
+  it("refreshes recency on read and evicts the least recently used entry", () => {
+    const cache = new LruCache<string, number>(2);
+    cache.set("a", 1);
+    cache.set("b", 2);
+    assert.equal(cache.get("a"), 1);
+    cache.set("c", 3);
+    assert.equal(cache.peek("a"), 1);
+    assert.equal(cache.peek("b"), undefined);
+    assert.equal(cache.peek("c"), 3);
+    assert.equal(cache.size, 2);
+  });
+
+  it("deduplicates concurrent requests and retries after a failure", async () => {
+    const cache = new RequestCache<string, number[]>(4);
+    let calls = 0;
+    let release!: (value: number[]) => void;
+    const first = cache.load("month", () => {
+      calls++;
+      return new Promise<number[]>(resolve => { release = resolve; });
+    });
+    const second = cache.load("month", () => {
+      calls++;
+      return Promise.resolve([99]);
+    });
+    assert.equal(calls, 1);
+    assert.equal(cache.pendingCount, 1);
+    release([1, 2]);
+    assert.deepEqual(await first, [1, 2]);
+    assert.deepEqual(await second, [1, 2]);
+    assert.equal(cache.pendingCount, 0);
+    assert.deepEqual(cache.get("month"), [1, 2]);
+
+    await assert.rejects(cache.load("failed", async () => { throw new Error("offline"); }), /offline/);
+    assert.equal(cache.pendingCount, 0);
+    const retried = await cache.load("failed", async () => [7]);
+    assert.deepEqual(retried, [7]);
+  });
+
+  it("normalizes padded and unpadded dates and rejects impossible days", () => {
+    assert.equal(normalizeCalendarDateKey("1-3-2026"), "2026-3-1");
+    assert.equal(normalizeCalendarDateKey("01-03-2026"), "2026-3-1");
+    assert.equal(normalizeCalendarDateKey("31-2-2026"), null);
+    assert.equal(normalizeCalendarDateKey("not-a-date"), null);
+  });
+
+  function entry(date: string, hijriDay: number, hijriMonth: number, hijriYear = 1447): CalendarEntry {
+    const [day, month, year] = date.split("-").map(Number);
+    const gregorian = new Date(year, month - 1, day);
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return {
+      api: {
+        timings: { Fajr: "05:00" },
+        date: {
+          gregorian: { date, weekday: { en: "Sunday" }, month: { number: month, en: "" }, year: String(year) },
+          hijri: {
+            date: `${pad(hijriDay)}-${pad(hijriMonth)}-${hijriYear}`,
+            day: String(hijriDay),
+            month: { number: hijriMonth, en: "" },
+            year: String(hijriYear),
+          },
+        },
+      },
+      gregorian,
+      dateKey: calendarDateKey(gregorian),
+      hijriDay,
+      hijriMonth,
+      hijriYear,
+    };
+  }
+
+  const entryMap = (entries: CalendarEntry[]): Map<string, CalendarEntry> =>
+    new Map(entries.map(item => [item.dateKey, item]));
+
+  it("relabels Hijri months with positive and negative offsets", () => {
+    const targets = [entry("1-3-2026", 1, 9), entry("2-3-2026", 2, 9)];
+
+    const positive = relabelHijriMonth(targets, 1, entryMap([
+      entry("28-2-2026", 29, 8),
+      entry("1-3-2026", 30, 8),
+    ]));
+    assert.equal(positive[0].api.date.gregorian.date, "28-2-2026");
+    assert.equal(positive[0].hijriDay, 1);
+    assert.equal(positive[0].hijriMonth, 9);
+    assert.equal(positive[1].hijriDay, 2);
+
+    const negative = relabelHijriMonth(targets, -1, entryMap([
+      entry("2-3-2026", 3, 9),
+      entry("3-3-2026", 4, 9),
+    ]));
+    assert.equal(negative[0].api.date.gregorian.date, "2-3-2026");
+    assert.equal(negative[0].hijriDay, 1);
+    assert.equal(negative[0].hijriMonth, 9);
+    assert.equal(negative[1].hijriDay, 2);
+  });
+
+  it("relabels Gregorian months from shifted labels and falls back when missing", () => {
+    const base = [entry("1-3-2026", 10, 9)];
+    const positive = relabelGregorianMonth(base, 1, new Map([
+      ["2026-3-2", { day: 11, month: 9, year: 1447 }],
+    ]));
+    assert.equal(positive[0].hijriDay, 11);
+    assert.equal(positive[0].hijriMonth, 9);
+
+    const negative = relabelGregorianMonth(base, -1, new Map([
+      ["2026-2-28", { day: 9, month: 8, year: 1447 }],
+    ]));
+    assert.equal(negative[0].hijriDay, 9);
+    assert.equal(negative[0].hijriMonth, 8);
+
+    const missing = relabelGregorianMonth(base, 1, new Map());
+    assert.equal(missing[0].hijriDay, 10);
+  });
+
+  it("includes every data input in the composed month cache key", () => {
+    const base = { mode: "hijri", year: 1447, month: 9, offset: 0, latitude: 51.5, longitude: -0.1, method: 3 };
+    assert.equal(calendarMonthCacheKey(base), calendarMonthCacheKey({ ...base }));
+    assert.notEqual(calendarMonthCacheKey(base), calendarMonthCacheKey({ ...base, offset: 1 }));
+    assert.notEqual(calendarMonthCacheKey(base), calendarMonthCacheKey({ ...base, method: 4 }));
+    assert.notEqual(calendarMonthCacheKey(base), calendarMonthCacheKey({ ...base, latitude: 40 }));
+  });
+});
+
+describe("timezone-accurate countdowns", () => {
+  it("converts location wall time to an instant across DST and non-hour offsets", () => {
+    const kolkata = zonedDateTimeToInstant(2026, 1, 15, 5, 0, "Asia/Kolkata");
+    assert.equal(kolkata.toISOString(), "2026-01-14T23:30:00.000Z");
+    assert.equal(zonedDateTimeToInstant(2026, 1, 15, 5, 0, "America/New_York").toISOString(), "2026-01-15T10:00:00.000Z");
+    assert.equal(zonedDateTimeToInstant(2026, 7, 15, 5, 0, "America/New_York").toISOString(), "2026-07-15T09:00:00.000Z");
+    assert.equal(zonedDateTimeToInstant(2026, 3, 8, 5, 0, "America/New_York").toISOString(), "2026-03-08T09:00:00.000Z");
+    assert.equal(zonedDateTimeToInstant(2026, 11, 1, 5, 0, "America/New_York").toISOString(), "2026-11-01T10:00:00.000Z");
+  });
+
+  it("finds the next event instant on spring-forward and fall-back nights", () => {
+    const spring = new Date("2026-03-08T08:30:00.000Z");
+    assert.equal(nextOccurrenceInstant(5 * 60, spring, "America/New_York").toISOString(), "2026-03-08T09:00:00.000Z");
+    const fall = new Date("2026-11-01T09:30:00.000Z");
+    assert.equal(nextOccurrenceInstant(5 * 60, fall, "America/New_York").toISOString(), "2026-11-01T10:00:00.000Z");
+    const kolkata = new Date("2026-01-14T20:00:00.000Z");
+    assert.equal(nextOccurrenceInstant(5 * 60, kolkata, "Asia/Kolkata").toISOString(), "2026-01-14T23:30:00.000Z");
+  });
+
+  it("uses the location timezone for countdowns, dates, and notification keys", () => {
+    const now = new Date("2026-03-08T08:30:00.000Z");
+    const next = nextEvent([{ name: "Fajr", time: "05:00" }], now, "America/New_York");
+    assert.equal(next?.delta, 30 * 60_000);
+    assert.equal(locationDateKey(new Date("2026-09-23T02:30:00.000Z"), "America/New_York"), "2026-09-22");
+    const parts = locationDateParts(new Date("2026-09-23T02:30:00.000Z"), "America/New_York");
+    assert.deepEqual([parts.year, parts.month, parts.day, parts.hour, parts.minute], [2026, 9, 22, 22, 30]);
+  });
+});
+
+describe("cached schedule startup", () => {
+  const coordinates = { latitude: 40.7128, longitude: -74.006 };
+  const schedule: Schedule = {
+    prayers: [{ name: "Fajr", time: "05:00" }, { name: "Maghrib", time: "18:00" }],
+    hijriDate: "1 Ramadan 1447 AH",
+    hijriNumeric: "01/09/1447",
+    hijriMonth: "09",
+    locationName: "New York",
+    timezone: "America/New_York",
+    localDate: "8-3-2026",
+    weekday: 0,
+  };
+  const now = new Date("2026-03-08T16:00:00.000Z");
+  const valid: CachedSchedule = {
+    schedule,
+    fetchedAt: now.getTime() - 60_000,
+    locationDate: "8-3-2026",
+    coordinates,
+    calculationMethod: 2,
+  };
+
+  it("accepts a cache for the same location, method, and local day", () => {
+    assert.equal(isValidSchedule(schedule), true);
+    assert.deepEqual(usableCachedSchedule(valid, { coordinates, calculationMethod: 2, now }), valid);
+  });
+
+  it("rejects mismatched location, method, date, age, and malformed data", () => {
+    assert.equal(usableCachedSchedule(valid, { coordinates: { latitude: 0.1, longitude: 0.1 }, calculationMethod: 2, now }), null);
+    assert.equal(usableCachedSchedule(valid, { coordinates, calculationMethod: 3, now }), null);
+    assert.equal(usableCachedSchedule({ ...valid, locationDate: "7-3-2026" }, { coordinates, calculationMethod: 2, now }), null);
+    assert.equal(usableCachedSchedule({ ...valid, fetchedAt: now.getTime() - 37 * 60 * 60 * 1000 }, { coordinates, calculationMethod: 2, now }), null);
+    assert.equal(usableCachedSchedule({ ...valid, schedule: { ...schedule, prayers: [] } }, { coordinates, calculationMethod: 2, now }), null);
+    assert.equal(usableCachedSchedule(null, { coordinates, calculationMethod: 2, now }), null);
+    assert.equal(isValidSchedule({ ...schedule, weekday: 9 }), false);
+  });
+});
+
+describe("notification ledger across cached restores", () => {
+  it("does not repeat a notice when the same persisted history is loaded again", () => {
+    const ledger = new NotificationLedger([]);
+    assert.equal(ledger.remember("2026-03-08|reached|prayer|Fajr|05:00", "Fajr time reached (5:00 am)"), true);
+    assert.equal(ledger.remember("2026-03-08|reached|prayer|Fajr|05:00", "Fajr time reached (5:00 am)"), false);
+    assert.deepEqual(ledger.notifications, ["Fajr time reached (5:00 am)"]);
+
+    // Restoring a cached schedule rebuilds the ledger from the persisted keys;
+    // the same event therefore stays suppressed.
+    const restored = new NotificationLedger(ledger.keys());
+    assert.equal(restored.remember("2026-03-08|reached|prayer|Fajr|05:00", "Fajr time reached (5:00 am)"), false);
+    assert.equal(restored.notifications.length, 0);
+  });
+
+  it("keeps the persisted history bounded", () => {
+    const ledger = new NotificationLedger();
+    for (let index = 0; index < 250; index++) ledger.remember(`key-${index}`, `message-${index}`);
+    assert.equal(ledger.keys().length, 200);
+    assert.equal(ledger.keys()[0], "key-50");
+  });
+});
+
+describe("prayer minute calculations and formatting", () => {
+  it("computes night fractions from the same parsed minutes", () => {
+    assert.equal(nightTimeFromMinutes(18 * 60 + 12, 4 * 60 + 53, 1 / 2), calculateMidnight("18:12", "04:53"));
+    assert.equal(nightTimeFromMinutes(18 * 60 + 12, 4 * 60 + 53, 2 / 3), calculateLastThird("18:12", "04:53"));
+    assert.equal(nightTimeFromMinutes(17 * 60 + 48, 4 * 60 + 59, 1 / 2), "23:23");
+  });
+
+  it("formats clock values consistently in 12-hour and 24-hour modes", () => {
+    assert.equal(formatClock(0, false), "12:00 am");
+    assert.equal(formatClock(0, true), "00:00");
+    assert.equal(formatClock(18 * 60 + 12, false), "6:12 pm");
+    assert.equal(formatClock(18 * 60 + 12, true), "18:12");
+    assert.equal(formatClock(-1, true), "23:59");
   });
 });
