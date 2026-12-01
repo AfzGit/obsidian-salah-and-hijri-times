@@ -27,6 +27,8 @@ An Obsidian plugin built for daily prayer times, Iqama, Hijri dates, calendar, a
 - Configure prayer calculations, Hijri offset and rollover, Iqama and Jumu'ah rules, calendar highlights, custom daily times, countdown colors, and notifications.
 - Lucide SVG icons clarify commands, settings tabs, modal headings, action buttons, calendar navigation, and location results.
 - Search for a location or use approximate IP location detection from a command, the settings tab, or first launch.
+- Restore the last successful schedule instantly on startup, then refresh in the background. The cache is accepted only for the same location, calculation method, and location-local day.
+- Debounce and serialize settings writes and schedule refreshes, retry background refreshes automatically, and show one notice per outage instead of one per failed attempt.
 
 ## Commands
 
@@ -47,11 +49,17 @@ Plugin settings are organized into a top-aligned flex tab bar that wraps onto ad
 
 ## Location
 
-On first launch, the plugin detects an approximate location from the public IP address. It tries `ipwho.is` first and falls back to `ipapi.co`, with a 10-second budget per provider so a stalled request cannot block startup. Responses are validated: missing, null, out-of-range, and placeholder `0,0` coordinates are rejected. IP detection is coarse and can reflect a VPN or ISP egress point, so review the result in settings and set a location manually when accuracy matters.
+On first launch, the plugin detects an approximate location from the public IP address. It requests `ipwho.is` and `ipapi.co` concurrently and uses the first valid response, with a 10-second budget per provider. Responses are validated: missing, null, out-of-range, and placeholder `0,0` coordinates are rejected. IP detection is coarse and can reflect a VPN or ISP egress point, so review the result in settings and set a location manually when accuracy matters.
 
 If detection fails, the status bar shows a setup hint and the settings tab lets you search for a place, detect again, or enter coordinates directly.
 
-Location search uses Open-Meteo's [Geocoding API](https://open-meteo.com/en/docs/geocoding-api). Coordinates are decimal degrees. New York City: latitude `40.7128`, longitude `-74.0060`. Find coordinates on [Google Maps](https://www.google.com/maps) or [OpenStreetMap](https://www.openstreetmap.org).
+Location search uses Open-Meteo's [Geocoding API](https://open-meteo.com/en/docs/geocoding-api) with a short debounce and stale-response guard. Coordinates are decimal degrees. New York City: latitude `40.7128`, longitude `-74.0060`. Find coordinates on [Google Maps](https://www.google.com/maps) or [OpenStreetMap](https://www.openstreetmap.org).
+
+## Performance and reliability
+
+Settings writes and schedule refreshes are debounced, and saves are serialized so an older asynchronous write cannot finish after a newer one. The last successful schedule is stored in plugin data and restored on startup before the first network request; it is rejected unless the location, calculation method, location-local date, and age still match. Background refreshes re-arm after both success and failure, so an offline startup retries automatically. Duplicate refreshes are coalesced and an in-flight sequence cannot overwrite a newer result.
+
+Calendar months use a bounded in-memory cache with request deduplication: concurrent requests for the same month share one promise, and failed shifted months are not cached so a later visit retries them. Countdowns and notifications evaluate wall-clock times in the saved location's timezone, including daylight-saving transitions, rather than the device clock. Invalid or missing provider timezones fall back to the device clock.
 
 ## Status bar template
 
@@ -85,7 +93,7 @@ Open **Calendar highlights** in settings to control each category, weekday, and 
 - Monthly fasting on 13–15 (Ayyam al-Bid).
 - Any individual weekdays, each with its own colour.
 
-Ashura, Arafah, and Eid use a stronger tint than the optional and period highlights. On 30 Ramadan the cell splits between the last-10-nights colour and the potential-Eid colour. The legend lists the categories and every special event in the displayed month. Each legend item is a toggle button: click it to hide or show that highlight, and the change is saved to the same settings used by the highlights editor. The calendar keeps a fixed six-week grid footprint while a month loads, so the modal and its controls do not collapse or jump. The selected-day heading shows the date on the left and any matching Islamic event name on the right in bold.
+Ashura, Arafah, and Eid use a stronger tint than the optional and period highlights. On 30 Ramadan the cell splits between the last-10-nights colour and the potential-Eid colour. The legend lists the categories and every special event in the displayed month. Each legend item is a toggle button: click it to hide or show that highlight, and the change is saved to the same settings used by the highlights editor. The calendar keeps a fixed six-week grid footprint while a month loads, so the modal and its controls do not collapse or jump. The selected-day heading shows the date on the left and any matching Islamic event name on the right in bold. Today is resolved from the saved location's date, and calendar time rows omit the provider's trailing timezone suffix such as `(EET)`.
 
 ## Calendar shortcuts
 
@@ -100,7 +108,7 @@ A disclaimer notes that future Hijri dates are estimates and may need an offset 
 
 ## Prayer and Hijri calculations
 
-Prayer times and calendar dates are provided by the [AlAdhan API](https://aladhan.com/prayer-times-api), using the selected calculation method and saved coordinates. Islamic midnight is calculated as the midpoint between Maghrib and the next Fajr; Last Third is two-thirds of the way through the same night. Both are derived locally and have no Iqama. Hijri rollover compares Maghrib with the saved location's local clock and requests the corresponding location-local Gregorian date, so it remains correct when the device timezone differs from the prayer location. For offsets and post-Maghrib rollover, the plugin requests the service conversion for the shifted Gregorian day, preserving its actual Hijri month lengths. The calendar always uses civil midnight for its labels, even when the daily schedule rolls over after Maghrib. Future Hijri dates are estimates and may differ from local moon sightings; adjust the Hijri offset to match your local authority.
+Prayer times and calendar dates are provided by the [AlAdhan API](https://aladhan.com/prayer-times-api), using the selected calculation method and saved coordinates. Islamic midnight is calculated as the midpoint between Maghrib and the next Fajr; Last Third is two-thirds of the way through the same night. Both are derived locally and have no Iqama. Hijri rollover compares Maghrib with the saved location's local clock and requests the corresponding location-local Gregorian date, so it remains correct when the device timezone differs from the prayer location. For offsets and post-Maghrib rollover, the plugin requests the service conversion for the shifted Gregorian day using the lightweight `gToH` endpoint, preserving its actual Hijri month lengths; if that endpoint fails it falls back to the full timings response. The calendar uses the matching `gToHCalendar` endpoint when it needs only Hijri labels for shifted Gregorian months, and likewise falls back to the full calendar response. The calendar always uses civil midnight for its labels, even when the daily schedule rolls over after Maghrib. Future Hijri dates are estimates and may differ from local moon sightings; adjust the Hijri offset to match your local authority.
 
 Sunset is represented by Maghrib in the prayer schedule; there is no separate Sunset Iqama because Maghrib is the sunset prayer.
 
@@ -108,13 +116,13 @@ On Friday, the schedule keeps Dhuhr and adds an orange **Jumu'ah** row showing t
 
 ## Development checks
 
-Run **npm test** to execute the unit test suite. Run **npm run build** to type-check the full TypeScript project and create the main.js bundle. Run **npm run lint:obsidian** to check the source against the official Obsidian plugin guidelines; the repository currently reports zero errors and zero warnings.
+Run **npm test** to execute the unit test suite. Run **npm run build** to type-check the full TypeScript project and create a minified main.js bundle. Run **npm run dev** to rebuild with inline sourcemaps while editing. Run **npm run lint:obsidian** to check the source against the official Obsidian plugin guidelines; the repository currently reports zero errors and zero warnings.
 
-The tests cover clock math, rollover and location timezones, Gregorian date shifting, calendar month lengths and boundaries, fasting markers, Islamic highlights, Jumu'ah resolution and reference cycles, new-month reminder policy, Iqama rules, custom times, midnight and Last Third calculations, IP-location payload parsing, time-picker row geometry, and coordinates.
+The tests cover clock math, rollover and location timezones, daylight-saving instant conversion, Gregorian date shifting, calendar month lengths and boundaries, fasting markers, Islamic highlights, Jumu'ah resolution and reference cycles, new-month reminder policy, Iqama rules, custom times, midnight and Last Third calculations, IP-location payload parsing, time-picker row geometry, coordinates, debounced settings persistence and serialization, cached-schedule validation, and calendar cache eviction and request deduplication.
 
 ## Data and privacy
 
-Settings, coordinates, and notification deduplication history are stored in Obsidian plugin data. The plugin sends requests to:
+Settings, coordinates, the last successful schedule, and notification deduplication history are stored in Obsidian plugin data. The plugin sends requests to:
 
 - `api.aladhan.com` for prayer times and calendar data.
 - `ipwho.is` and `ipapi.co` for approximate IP-based location detection when no location is saved or when you run **Detect current location by IP**.
@@ -136,23 +144,27 @@ This plugin is distributed under the MIT License. See [LICENSE](LICENSE).
 
 ## Source modules
 
-- `main.ts`: Obsidian lifecycle, commands, notifications, status bar, settings, and schedule modal.
+- `main.ts`: Obsidian lifecycle, commands, notifications, status bar, settings, schedule modal, debounced persistence, and cached startup schedule.
 - `src/calendar.ts`: Hijri/Gregorian calendar, API loading, stable six-week grid, month/event/day keyboard navigation, highlights, and selected-day prayer times.
+- `src/calendar-cache.ts`: bounded month caches, in-flight request deduplication, and shifted-month relabelling.
 - `src/calendar-data.ts`: validated calendar records, fasting/Jummah markers, and Islamic midnight/Last Third.
 - `src/calendar-highlights-modal.ts`: category, weekday, and colour controls.
 - `src/islamic-events.ts`: special-day definitions, highlight computation, event-date navigation, notices, and the default colour palette.
 - `src/jumuah.ts`: Khutbah/Jumu'ah time resolution, including reference-cycle handling.
 - `src/hijri-reminders.ts`: new-month reminder policy.
-- `src/hijri-date.ts`: Hijri rollover policy and location-local clock/date helpers.
+- `src/hijri-date.ts`: Hijri rollover policy, location-local clock/date helpers, and DST-aware instant conversion.
+- `src/persistence.ts`: coalesced, serialized settings writer.
+- `src/schedule-cache.ts`: validation for the persisted startup schedule.
+- `src/notification-ledger.ts`: notification deduplication across ticks and reloads.
 - `src/schedule-events.ts`: Iqama, Jumu'ah, and custom event construction.
-- `src/location.ts` and `src/location-picker.ts`: IP location fallback and place search.
+- `src/location.ts` and `src/location-picker.ts`: concurrent IP location detection and debounced place search.
 - `src/coordinates.ts`: shared WGS84 coordinate validation and IP-location payload parsing.
-- `src/prayer-times.ts`: prayer API loading, date adjustment, and midnight/Last Third calculation.
+- `src/prayer-times.ts`: prayer API loading, lightweight Hijri conversion, date adjustment, and midnight/Last Third calculation.
 - `src/status-template.ts`: status bar token rendering.
 - `src/calculation-methods.ts`: labeled AlAdhan method IDs.
 - `src/ui-icons.ts`: shared Lucide icon helpers for text buttons, headings, and inline labels.
-- `src/time.ts`: clock math and countdown.
+- `src/time.ts`: clock math, timezone-aware next-occurrence resolution, and countdown.
 - `src/time-wheel.ts`: time-picker row geometry and alignment helpers.
-- `src/types.ts`: shared data types.
+- `src/types.ts`: shared data types, including the cached schedule.
 - `tests/plugin.test.ts`: Node test-runner coverage for platform-independent business logic.
 - `docs/architecture.md`: lifecycle, data flow, cross-platform choices, and release notes.

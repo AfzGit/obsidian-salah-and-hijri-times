@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Debounced and serialized settings writes so rapid edits persist in order, and deferred schedule refreshes so several changes produce one request.
+- Persisted the last successful schedule and restored it on startup, then refreshed in the background. Cached data is rejected unless the location, calculation method, date, and age still match.
+- Re-armed background refreshes after failures, coalesced overlapping requests, and limited notices to one per outage plus one on recovery.
+- Added bounded calendar caching with in-flight request deduplication; failed shifted months are retried rather than cached.
+- Switched shifted Hijri conversion to the lighter `gToH` and `gToHCalendar` endpoints, with automatic fallback to the full responses.
+- Made countdowns, advance reminders, notification keys, and the new-month reminder use the saved location's timezone, including daylight-saving transitions.
+- Marked today using the location-local date and removed trailing timezone annotations from calendar time rows.
+- Cancelled time-picker frames and timers when the modal closes, and cached the configured event list and status-bar tooltip between unchanged renders.
+
 ## 1.1.2
 
 - Renamed the **Open prayer calendar** command to **Open Calendar**.
