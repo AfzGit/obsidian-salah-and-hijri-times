@@ -18,7 +18,7 @@ export default defineConfig([
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ["eslint.config.*", "version-bump.mjs"],
+          allowDefaultProject: ["eslint.config.*", "version-bump.mjs", "release-notes.mjs"],
         },
       },
     },
@@ -86,7 +86,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["version-bump.mjs"],
+    files: ["version-bump.mjs", "release-notes.mjs"],
     rules: {
       // Build scripts run under Node, never inside Obsidian.
       "obsidianmd/no-nodejs-modules": "off",

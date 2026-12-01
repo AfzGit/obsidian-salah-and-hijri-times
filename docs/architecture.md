@@ -90,4 +90,4 @@ Run `npm run lint:obsidian` to check the source against the official `eslint-plu
 
 ## Release process
 
-`.github/workflows/release.yml` runs on any pushed tag. It installs dependencies with `npm ci`, runs the tests, builds the plugin, verifies that the tag matches `manifest.json`, creates a build-provenance attestation, and publishes a GitHub release with `main.js`, `manifest.json`, and `styles.css` attached. The tag must match the manifest version exactly (for example `1.1.0`, without a `v` prefix).
+`.github/workflows/release.yml` runs on any pushed tag. It installs dependencies with `npm ci`, runs the tests, builds the plugin, verifies that the tag matches `manifest.json`, and extracts that version's section from `CHANGELOG.md` with `release-notes.mjs`. The script exits non-zero if the section is missing or empty, so a release cannot publish without notes. The workflow then creates a build-provenance attestation and publishes a GitHub release with `main.js`, `manifest.json`, and `styles.css` attached and the changelog section as the release body. The tag must match the manifest version exactly (for example `1.3.0`, without a `v` prefix).

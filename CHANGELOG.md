@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - Debounced and serialized settings writes so rapid edits persist in order, and deferred schedule refreshes so several changes produce one request.
 - Persisted the last successful schedule and restored it on startup, then refreshed in the background. Cached data is rejected unless the location, calculation method, date, and age still match.
