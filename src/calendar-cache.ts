@@ -171,6 +171,7 @@ export function calendarMonthCacheKey(input: {
   latitude: number;
   longitude: number;
   method: number;
+  latitudeAdjustmentMethod?: number;
 }): string {
   return [
     input.mode,
@@ -180,6 +181,7 @@ export function calendarMonthCacheKey(input: {
     input.latitude,
     input.longitude,
     input.method,
+    input.latitudeAdjustmentMethod ?? 0,
   ].join("|");
 }
 

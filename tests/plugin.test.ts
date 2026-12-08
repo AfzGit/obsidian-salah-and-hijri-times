@@ -179,7 +179,7 @@ describe("configured prayer events", () => {
     hijriDate: "1 Ramadan 1447 AH", hijriNumeric: "01/09/1447", hijriMonth: "09", locationName: "Test", weekday: 1,
   };
   const settings: Settings = {
-    coordinates: null, locationName: "Test", calculationMethod: 1, hijriOffset: 0, hijriRollover: "maghrib", calendarMonthStyle: "hijri", refreshMinutes: 30,
+    coordinates: null, locationName: "Test", calculationMethod: 1, latitudeAdjustmentMethod: 0, hijriOffset: 0, hijriRollover: "maghrib", calendarMonthStyle: "hijri", refreshMinutes: 30,
     statusTemplate: "{next}", use24HourTime: false, statusBarVisible: true, notificationsEnabled: true,
     eventNotifications: {}, notificationSound: false, notificationVolume: 0, notifiedTimeKeys: [],
     prayerReminderMinutes: 0, iqamaReminderMinutes: 0, countdownRedMinutes: 5, countdownNormalMinutes: 20,
@@ -307,7 +307,7 @@ describe("Friday schedule events", () => {
     prayers, hijriDate: "1 Ramadan 1447 AH", hijriNumeric: "01/09/1447", hijriMonth: "09", locationName: "Test", weekday: 5,
   };
   const base = {
-    coordinates: null, locationName: "Test", calculationMethod: 1, hijriOffset: 0, hijriRollover: "maghrib" as const, calendarMonthStyle: "hijri" as const, refreshMinutes: 30,
+    coordinates: null, locationName: "Test", calculationMethod: 1, latitudeAdjustmentMethod: 0, hijriOffset: 0, hijriRollover: "maghrib" as const, calendarMonthStyle: "hijri" as const, refreshMinutes: 30,
     statusTemplate: "{next}", use24HourTime: false, statusBarVisible: true, notificationsEnabled: true,
     eventNotifications: {}, notificationSound: false, notificationVolume: 0, notifiedTimeKeys: [],
     prayerReminderMinutes: 0, iqamaReminderMinutes: 0, countdownRedMinutes: 5, countdownNormalMinutes: 20,
@@ -696,11 +696,12 @@ describe("calendar cache and shifted dates", () => {
   });
 
   it("includes every data input in the composed month cache key", () => {
-    const base = { mode: "hijri", year: 1447, month: 9, offset: 0, latitude: 51.5, longitude: -0.1, method: 3 };
+    const base = { mode: "hijri", year: 1447, month: 9, offset: 0, latitude: 51.5, longitude: -0.1, method: 3, latitudeAdjustmentMethod: 0 };
     assert.equal(calendarMonthCacheKey(base), calendarMonthCacheKey({ ...base }));
     assert.notEqual(calendarMonthCacheKey(base), calendarMonthCacheKey({ ...base, offset: 1 }));
     assert.notEqual(calendarMonthCacheKey(base), calendarMonthCacheKey({ ...base, method: 4 }));
     assert.notEqual(calendarMonthCacheKey(base), calendarMonthCacheKey({ ...base, latitude: 40 }));
+    assert.notEqual(calendarMonthCacheKey(base), calendarMonthCacheKey({ ...base, latitudeAdjustmentMethod: 1 }));
   });
 });
 
@@ -752,6 +753,7 @@ describe("cached schedule startup", () => {
     locationDate: "8-3-2026",
     coordinates,
     calculationMethod: 2,
+    latitudeAdjustmentMethod: 0,
   };
 
   it("accepts a cache for the same location, method, and local day", () => {
@@ -762,6 +764,7 @@ describe("cached schedule startup", () => {
   it("rejects mismatched location, method, date, age, and malformed data", () => {
     assert.equal(usableCachedSchedule(valid, { coordinates: { latitude: 0.1, longitude: 0.1 }, calculationMethod: 2, now }), null);
     assert.equal(usableCachedSchedule(valid, { coordinates, calculationMethod: 3, now }), null);
+    assert.equal(usableCachedSchedule(valid, { coordinates, calculationMethod: 2, latitudeAdjustmentMethod: 1, now }), null);
     assert.equal(usableCachedSchedule({ ...valid, locationDate: "7-3-2026" }, { coordinates, calculationMethod: 2, now }), null);
     assert.equal(usableCachedSchedule({ ...valid, fetchedAt: now.getTime() - 37 * 60 * 60 * 1000 }, { coordinates, calculationMethod: 2, now }), null);
     assert.equal(usableCachedSchedule({ ...valid, schedule: { ...schedule, prayers: [] } }, { coordinates, calculationMethod: 2, now }), null);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1
+
+- Added a **High-latitude adjustment** setting (middle of the night, one-seventh of the night, or angle-based) and send it to the prayer and calendar services.
+- Calculated Islamic midnight and Last Third from the next day's Fajr instead of the Fajr that already passed, in both the daily schedule and calendar day details.
+- Made the calendar open, switch styles, and jump to today using the saved location's date, so it matches the today highlight across month boundaries.
+- Updated the Obsidian typings, esbuild, TypeScript ESLint, and the Obsidian lint plugin; `npm audit` now reports zero vulnerabilities.
+
 ## 1.3.0
 
 - Debounced and serialized settings writes so rapid edits persist in order, and deferred schedule refreshes so several changes produce one request.

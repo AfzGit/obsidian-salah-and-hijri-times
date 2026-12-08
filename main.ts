@@ -117,6 +117,7 @@ const DEFAULTS: Settings = {
   coordinates: null,
   locationName: "",
   calculationMethod: 1,
+  latitudeAdjustmentMethod: 0,
   prayerTimeOffsets: { Fajr: 0, Sunrise: 0, Dhuhr: 0, Asr: 0, Maghrib: 0, Isha: 0 },
   hijriOffset: 0,
   hijriRollover: "maghrib",
@@ -458,6 +459,7 @@ export default class SalahPlugin extends Plugin {
     const cached = usableCachedSchedule(this.settings.cachedSchedule, {
       coordinates: this.settings.coordinates,
       calculationMethod: this.settings.calculationMethod,
+      latitudeAdjustmentMethod: this.settings.latitudeAdjustmentMethod,
     });
     if (!cached) {
       if (this.settings.cachedSchedule) {
@@ -631,6 +633,7 @@ export default class SalahPlugin extends Plugin {
         locationDate: schedule.localDate ?? dateAtLocation(new Date(), schedule.timezone),
         coordinates: { ...coordinates },
         calculationMethod: settings.calculationMethod,
+        latitudeAdjustmentMethod: settings.latitudeAdjustmentMethod,
       };
       this.eventsCache = null;
       this.settingsWriter.schedule();
@@ -1666,6 +1669,19 @@ class SalahSettingsTab extends PluginSettingTab {
           void this.plugin.saveAndRefresh();
         });
       });
+    new Setting(container)
+      .setName("High-latitude adjustment")
+      .setDesc("Use a night-fraction rule when Fajr or Isha is missing or extreme in summer.")
+      .addDropdown((dropdown) => dropdown
+        .addOption("0", "None")
+        .addOption("1", "Middle of the night")
+        .addOption("2", "One-seventh of the night")
+        .addOption("3", "Angle-based")
+        .setValue(String(this.plugin.settings.latitudeAdjustmentMethod))
+        .onChange((value) => {
+          this.plugin.settings.latitudeAdjustmentMethod = Number(value);
+          void this.plugin.saveAndRefresh();
+        }));
     const hijriState: { input: HTMLInputElement | null } = { input: null };
     const changeHijriOffset = (amount: number): void => {
       const typed = Number(hijriState.input?.value);

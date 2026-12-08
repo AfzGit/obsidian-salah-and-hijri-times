@@ -45,6 +45,9 @@ function scheduleUrl(date: string, settings: Settings): URL {
   url.searchParams.set("latitude", String(latitude));
   url.searchParams.set("longitude", String(longitude));
   url.searchParams.set("method", String(settings.calculationMethod));
+  if (settings.latitudeAdjustmentMethod) {
+    url.searchParams.set("latitudeAdjustmentMethod", String(settings.latitudeAdjustmentMethod));
+  }
   return url;
 }
 
@@ -76,6 +79,15 @@ async function requestHijriConversion(date: string, settings: Settings): Promise
     console.warn("Salah & Hijri Times: lightweight Hijri conversion failed; retrying with prayer timings.", error);
     return (await requestSchedule(scheduleUrl(date, settings))).data.date.hijri;
   }
+}
+
+/** Fetch one day's Fajr in location minutes, applying the user's offset. */
+export async function loadFajrMinutes(settings: Settings, date: string): Promise<number | null> {
+  const payload = await requestSchedule(scheduleUrl(date, settings));
+  const base = parseTime(payload.data.timings.Fajr);
+  if (base === null) return null;
+  const offset = settings.prayerTimeOffsets?.Fajr || 0;
+  return ((base + offset) % 1440 + 1440) % 1440;
 }
 
 /** Load one local day's prayer schedule and service-adjusted Hijri date. */
@@ -124,11 +136,21 @@ export async function loadSchedule(settings: Settings, now = new Date()): Promis
   const maghrib = adjusted.get("Maghrib")?.minutes ?? null;
   const fajr = adjusted.get("Fajr")?.minutes ?? null;
   if (maghrib !== null && fajr !== null) {
+    // Islamic midnight and Last Third belong to the night that starts at this
+    // Maghrib and ends at tomorrow's Fajr. Requesting tomorrow's Fajr keeps the
+    // night length from using the Fajr that already passed this morning; fall
+    // back to today's if the extra request fails.
+    let nextFajr = fajr;
+    try {
+      nextFajr = (await loadFajrMinutes(settings, shiftGregorianDate(locationDate, 1))) ?? fajr;
+    } catch (error) {
+      console.warn("Salah & Hijri Times: couldn't fetch tomorrow's Fajr; using today's for midnight.", error);
+    }
     // Islamic midnight is halfway through the night; Last Third begins two-thirds
     // of the way. Both are calculated from the same parsed minutes, never fetched,
     // and have no Iqama.
-    prayers.Midnight = nightTimeFromMinutes(maghrib, fajr, 1 / 2);
-    prayers.Tahajjud = nightTimeFromMinutes(maghrib, fajr, 2 / 3);
+    prayers.Midnight = nightTimeFromMinutes(maghrib, nextFajr, 1 / 2);
+    prayers.Tahajjud = nightTimeFromMinutes(maghrib, nextFajr, 2 / 3);
   }
 
   const day = Number(hijri.day);

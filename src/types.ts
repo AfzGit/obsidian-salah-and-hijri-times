@@ -33,6 +33,8 @@ export interface CachedSchedule {
   locationDate: string;
   coordinates: Coordinates;
   calculationMethod: number;
+  /** High-latitude rule used when the cache was fetched; missing means none. */
+  latitudeAdjustmentMethod?: number;
 }
 /** Per-event notification preferences; reached-time and advance messages are independent. */
 export interface EventNotificationRule { reached: boolean; advance: boolean }
@@ -41,6 +43,8 @@ export interface Settings {
   coordinates: Coordinates | null;
   locationName: string;
   calculationMethod: number;
+  /** AlAdhan high-latitude rule: 0 = none, 1 = middle of the night, 2 = one-seventh, 3 = angle-based. */
+  latitudeAdjustmentMethod: number;
   /** Per-prayer offsets in minutes; optional for backwards-compatible saved/test settings. */
   prayerTimeOffsets?: Record<string, number>;
   hijriOffset: number;

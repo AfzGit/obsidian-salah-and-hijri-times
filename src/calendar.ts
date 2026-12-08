@@ -1,7 +1,7 @@
 import { DropdownComponent, Modal, Setting, requestUrl } from "obsidian";
 import type { App, Modifier } from "obsidian";
 import { formatClock, formatTime } from "./time";
-import { dateAtLocation, shiftGregorianDate } from "./hijri-date";
+import { locationDateParts, shiftGregorianDate } from "./hijri-date";
 import type { Settings } from "./types";
 import {
   calculateLastThird,
@@ -86,17 +86,17 @@ export class PrayerCalendarModal extends Modal {
     private readonly timeZone?: string,
   ) {
     super(app);
-    const today = new Date();
-    this.year = today.getFullYear();
-    this.month = today.getMonth() + 1;
+    const today = this.todayParts();
+    this.year = today.year;
+    this.month = today.month;
     this.mode = settings.calendarMonthStyle || "hijri";
     // The daily schedule's Hijri date may already have rolled over after
     // Maghrib. The calendar is midnight-only, so only seed from it in midnight
     // mode; otherwise it resolves the month from its own civil-day labels.
     this.seedHijriMonth(settings.hijriRollover === "midnight" ? currentHijriDate : undefined);
     if (this.mode === "gregorian") {
-      this.year = today.getFullYear();
-      this.month = today.getMonth() + 1;
+      this.year = today.year;
+      this.month = today.month;
     }
   }
 
@@ -131,10 +131,10 @@ export class PrayerCalendarModal extends Modal {
   /** Look up the current Hijri month only for an early command invocation. */
   private async findCurrentHijriMonth() {
     const requestedMode = this.mode;
-    const today = new Date();
+    const today = this.todayParts();
     this.mode = "gregorian";
-    this.year = today.getFullYear();
-    this.month = today.getMonth() + 1;
+    this.year = today.year;
+    this.month = today.month;
     try {
       const entries = await this.loadMonth();
       const todayKey = this.todayKey();
@@ -152,8 +152,8 @@ export class PrayerCalendarModal extends Modal {
       this.year = this.currentHijriYear;
       this.month = this.currentHijriMonth;
     } else {
-      this.year = today.getFullYear();
-      this.month = today.getMonth() + 1;
+      this.year = today.year;
+      this.month = today.month;
     }
   }
 
@@ -161,9 +161,9 @@ export class PrayerCalendarModal extends Modal {
   private async selectMode(value: string) {
     this.mode = value as CalendarMode;
     if (this.mode === "gregorian") {
-      const today = new Date();
-      this.year = today.getFullYear();
-      this.month = today.getMonth() + 1;
+      const today = this.todayParts();
+      this.year = today.year;
+      this.month = today.month;
     } else if (!this.currentHijriYear) {
       await this.findCurrentHijriMonth();
     } else {
@@ -326,9 +326,9 @@ export class PrayerCalendarModal extends Modal {
       this.year = this.currentHijriYear;
       this.month = this.currentHijriMonth;
     } else {
-      const today = new Date();
-      this.year = today.getFullYear();
-      this.month = today.getMonth() + 1;
+      const today = this.todayParts();
+      this.year = today.year;
+      this.month = today.month;
     }
     await this.render();
     this.gridEl?.querySelector<HTMLElement>(".salah-calendar-today")?.click();
@@ -522,6 +522,7 @@ export class PrayerCalendarModal extends Modal {
       latitude: coordinates.latitude,
       longitude: coordinates.longitude,
       method: this.settings.calculationMethod,
+      latitudeAdjustmentMethod: this.settings.latitudeAdjustmentMethod,
     });
     const cached = composedMonthCache.get(cacheKey);
     if (cached) return cached;
@@ -608,6 +609,9 @@ export class PrayerCalendarModal extends Modal {
       method: String(this.settings.calculationMethod),
       adjustment: "0",
     });
+    if (this.settings.latitudeAdjustmentMethod) {
+      query.set("latitudeAdjustmentMethod", String(this.settings.latitudeAdjustmentMethod));
+    }
     const key = `${endpoint}/${year}/${month}?${query}`;
     return responseCache.load(key, async () => {
       const response = await requestUrl({
@@ -707,7 +711,7 @@ export class PrayerCalendarModal extends Modal {
         grid.querySelectorAll(".salah-calendar-day.is-selected").forEach(selected => selected.removeClass("is-selected"));
         cell.addClass("is-selected");
         this.selectedEntry = entry;
-        this.renderDetails(entry, detail);
+        void this.renderDetails(entry, detail);
       });
     }
 
@@ -739,11 +743,20 @@ export class PrayerCalendarModal extends Modal {
     }
   }
 
+  /** The saved location's civil date, not the device's, so month boundaries agree. */
+  private todayParts(): { year: number; month: number; day: number; key: string } {
+    const parts = locationDateParts(new Date(), this.timeZone);
+    return {
+      year: parts.year,
+      month: parts.month,
+      day: parts.day,
+      key: `${parts.year}-${parts.month}-${parts.day}`,
+    };
+  }
+
   /** One date key for the whole render pass instead of a `new Date()` per cell. */
   private todayKey(): string {
-    // Prefer the schedule's location date so "today" stays correct when the
-    // device timezone differs from the saved prayer location.
-    return normalizeCalendarDateKey(dateAtLocation(new Date(), this.timeZone)) ?? "";
+    return this.todayParts().key;
   }
 
   /** Apply the same per-prayer offsets used by the daily schedule to calendar details. */
@@ -757,7 +770,7 @@ export class PrayerCalendarModal extends Modal {
   }
 
   /** Show the selected day prayer times with the same label colors as the schedule modal. */
-  private renderDetails(entry: CalendarEntry, detail: HTMLElement) {
+  private async renderDetails(entry: CalendarEntry, detail: HTMLElement) {
     detail.empty();
     const heading = detail.createEl("h3");
     const dateLabel = heading.createSpan({ cls: "salah-calendar-detail-date" });
@@ -796,8 +809,13 @@ export class PrayerCalendarModal extends Modal {
     const maghrib = adjusted.get("Maghrib");
     const fajr = adjusted.get("Fajr");
     if (!maghrib || !fajr) return;
-    const midnight = calculateMidnight(maghrib, fajr);
-    const lastThird = calculateLastThird(maghrib, fajr);
+    // The night after Maghrib ends at the following day's Fajr. Cached month
+    // data supplies it for every day except the last; that one fetches the next
+    // month. If the request fails, keep the old same-day fallback.
+    const nextFajr = (await this.nextDayFajr(entry)) ?? fajr;
+    if (this.selectedEntry !== entry) return;
+    const midnight = calculateMidnight(maghrib, nextFajr);
+    const lastThird = calculateLastThird(maghrib, nextFajr);
     if (midnight) {
       const row = rows.createDiv({ cls: "salah-calendar-time-row" });
       row.createSpan({ text: "Midnight" });
@@ -805,8 +823,26 @@ export class PrayerCalendarModal extends Modal {
     }
     if (!lastThird) return;
     const row = rows.createDiv({ cls: "salah-calendar-time-row" });
-    row.createSpan({ text: "Last Third" });
+    row.createSpan({ text: "Last third" });
     row.createSpan({ text: displayTime(lastThird, this.settings.use24HourTime) });
+  }
+
+  /** Fajr from the day after `entry`, using this month or fetching the next one. */
+  private async nextDayFajr(entry: CalendarEntry): Promise<string | null> {
+    const nextDate = shiftGregorianDate(entry.api.date.gregorian.date, 1);
+    const nextKey = normalizeCalendarDateKey(nextDate);
+    const inMonth = nextKey ? this.entries.find(item => item.dateKey === nextKey) : undefined;
+    if (inMonth) return this.adjustedPrayerTime("Fajr", inMonth.api.timings.Fajr);
+    if (!nextKey) return null;
+    try {
+      const [year, month] = nextKey.split("-").map(Number);
+      const entries = await this.fetchCalendarMonth("calendar", year, month);
+      const next = entries.find(item => item.dateKey === nextKey);
+      return next ? this.adjustedPrayerTime("Fajr", next.api.timings.Fajr) : null;
+    } catch (error) {
+      console.warn("Salah calendar could not load the next day's Fajr.", error);
+      return null;
+    }
   }
 }
 

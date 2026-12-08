@@ -29,6 +29,8 @@ export function isValidSchedule(value: unknown): value is Schedule {
 export interface CachedScheduleContext {
   coordinates: Coordinates | null;
   calculationMethod: number;
+  /** Missing/0 means no high-latitude adjustment. */
+  latitudeAdjustmentMethod?: number;
   now?: Date;
 }
 
@@ -52,6 +54,8 @@ export function usableCachedSchedule(value: unknown, context: CachedScheduleCont
   if (typeof fetchedAt !== "number" || !Number.isFinite(fetchedAt)) return null;
   if (typeof value.locationDate !== "string") return null;
   if (typeof value.calculationMethod !== "number" || value.calculationMethod !== context.calculationMethod) return null;
+  const latitudeAdjustmentMethod = typeof value.latitudeAdjustmentMethod === "number" ? value.latitudeAdjustmentMethod : 0;
+  if (latitudeAdjustmentMethod !== (context.latitudeAdjustmentMethod ?? 0)) return null;
   if (!sameCoordinates({ latitude, longitude }, context.coordinates)) return null;
 
   const now = context.now ?? new Date();
@@ -69,5 +73,6 @@ export function usableCachedSchedule(value: unknown, context: CachedScheduleCont
     locationDate: value.locationDate,
     coordinates: { latitude, longitude },
     calculationMethod: value.calculationMethod,
+    latitudeAdjustmentMethod,
   };
 }

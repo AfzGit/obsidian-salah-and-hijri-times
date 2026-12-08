@@ -31,25 +31,26 @@ export function renderStatusTemplate(
   };
 
   const fragment = createFragment();
+  const textDocument = container.ownerDocument;
   let offset = 0;
   TOKEN.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = TOKEN.exec(template)) !== null) {
     const index = match.index;
-    fragment.append(document.createTextNode(template.slice(offset, index)));
+    fragment.append(textDocument.createTextNode(template.slice(offset, index)));
     const key = match[1].toLowerCase();
     const value = values[key];
     if (value === undefined) {
-      fragment.append(document.createTextNode(match[0]));
+      fragment.append(textDocument.createTextNode(match[0]));
     } else if (key === "countdown") {
       const countdownNode = createSpan({ cls: "salah-hijri-countdown", text: value });
       countdownNode.style.setProperty("--salah-countdown-color", countdownColor);
       fragment.append(countdownNode);
     } else {
-      fragment.append(document.createTextNode(value));
+      fragment.append(textDocument.createTextNode(value));
     }
     offset = index + match[0].length;
   }
-  fragment.append(document.createTextNode(template.slice(offset)));
+  fragment.append(textDocument.createTextNode(template.slice(offset)));
   container.replaceChildren(fragment);
 }
