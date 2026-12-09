@@ -19,9 +19,9 @@ npm run bump:patch
 
 It updates `manifest.json`, `package.json`, `package-lock.json`, and `versions.json`. Read the new version from `manifest.json`; the other three must match it.
 
-## 2. Write the changelog section
+## 2. Update CHANGELOG.md (required)
 
-`npm run bump:patch` does not touch `CHANGELOG.md`. Add a section directly under `# Changelog`:
+`npm run bump:patch` never touches `CHANGELOG.md`; updating it is this skill's job. Add a section directly under `# Changelog`:
 
 ```md
 ## <new version>
@@ -29,10 +29,10 @@ It updates `manifest.json`, `package.json`, `package-lock.json`, and `versions.j
 - <user-visible change>
 ```
 
+- Read the previous section first and match its style: sentence case, one line per bullet.
 - Summarize what changed since the previous release. Use `git log --oneline` since the last tag, or the full history when no tag exists.
 - One bullet per user-facing change. Skip internal refactors unless they alter behavior or dependencies.
 - The section must exist and be non-empty. `release-notes.mjs` fails otherwise, and the release tag must equal the manifest version exactly with no `v` prefix.
-- Match the existing style: sentence case, one line per bullet.
 
 ## 3. Verify
 
@@ -41,6 +41,7 @@ Run these in order and stop at the first failure:
 1. `npm run lint:obsidian` — must be zero errors and warnings.
 2. `npm run build` — the only typecheck.
 3. `npm test`
+4. `node release-notes.mjs` — must print the new section and exit zero. If it errors, the changelog heading is missing, empty, or spelled differently from the manifest version.
 
 New prayer or Islamic proper nouns added to UI text must also be added to `brands` in `eslint.config.mjs`, or lint fails.
 

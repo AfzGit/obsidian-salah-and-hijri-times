@@ -22,9 +22,9 @@ npm run bump:patch
 
 It updates `manifest.json`, `package.json`, `package-lock.json`, and `versions.json`. Read the new version from `manifest.json`.
 
-## 2. Write the changelog section
+## 2. Update CHANGELOG.md (required)
 
-`npm run bump:patch` does not touch `CHANGELOG.md`. Add a section directly under `# Changelog`:
+`npm run bump:patch` never touches `CHANGELOG.md`; updating it is this skill's job. Add a section directly under `# Changelog`:
 
 ```md
 ## <new version>
@@ -43,8 +43,9 @@ Run these in order and stop at the first failure:
 1. `npm run lint:obsidian`
 2. `npm run build`
 3. `npm test`
+4. `node release-notes.mjs` — must print the new changelog section and exit zero before tagging.
 
-The release workflow reruns tests and the build on the tag. A green local run is the only thing that keeps the release from failing.
+The release workflow reruns tests and the build on the tag, and it extracts the changelog section for the notes. A green local run is the only thing that keeps the release from failing.
 
 ## 4. Commit
 
