@@ -45,7 +45,7 @@ The Forgejo certificate is trusted by Windows but not by Git's OpenSSL backend, 
 
 Two different actions, never called by the same name:
 
-- **Release** — a GitHub Release. Push tag `<manifest.json version>` (exact match, no `v` prefix) to `origin`; `.github/workflows/release.yml` runs tests and the build, then attaches `main.js`, `manifest.json`, and `styles.css`. `CHANGELOG.md` supplies the notes, so the matching `## <version>` section must exist and be non-empty.
+- **Release** — a GitHub Release. Push tag `<manifest.json version>` (exact match, no `v` prefix) to `origin`; `.github/workflows/release.yml` runs tests and the build, then attaches `main.js`, `manifest.json`, and `styles.css`. `CHANGELOG.md` supplies the notes, so the matching `## <version>` section must exist and be non-empty, and it should cover every notable change since the previous release tag, including work not yet released.
 - **Copy to vault** — write `main.js`, `manifest.json`, and `styles.css` into the local Obsidian vault. It publishes nothing. Never call it a deploy or a release.
 
 Windows vault path: `C:/Users/malan/OneDrive/Documents/Obsidian/Islam`; the plugin folder is `.obsidian/plugins/salah-hijri-times`. Linux has no vault path configured yet.

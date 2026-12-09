@@ -2,7 +2,10 @@
 
 ## 1.3.2
 
-- Maintenance release with no user-facing plugin changes; updates project tooling and documentation only.
+- Added project-local agent skills for committing, pulling, version bumps, GitHub releases, and copying builds into the vault.
+- Documented the GitHub and Forgejo remotes, the Forgejo TLS workaround, and the difference between a release and a vault copy.
+- Excluded the vendored agent skill bundles from ESLint so `npm run lint:obsidian` stays green.
+- No user-facing plugin changes in this release.
 
 ## 1.3.1
 

@@ -33,7 +33,10 @@ It updates `manifest.json`, `package.json`, `package-lock.json`, and `versions.j
 ```
 
 - This section becomes the GitHub release notes, so it must exist and be non-empty.
-- Match the existing style: sentence case, one line per user-facing change.
+- **Scope:** every notable change since the previous release tag, including commits made after that release and uncommitted work still in the tree. Find the previous tag with `git describe --tags --abbrev=0`; gather commits with `git log --oneline <tag>..HEAD`, and pending work with `git status --short` and `git diff`.
+- Read the existing sections first. Do not repeat a bullet an earlier version already lists; if a notable change was missed, add it here.
+- One bullet per notable change, ordered by importance rather than commit order. Skip pure internal refactors unless they change behavior or dependencies.
+- Match the existing style: sentence case, one line per bullet.
 - The tag pushed later must equal the manifest version exactly, with no `v` prefix.
 
 ## 3. Verify

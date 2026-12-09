@@ -30,8 +30,9 @@ It updates `manifest.json`, `package.json`, `package-lock.json`, and `versions.j
 ```
 
 - Read the previous section first and match its style: sentence case, one line per bullet.
-- Summarize what changed since the previous release. Use `git log --oneline` since the last tag, or the full history when no tag exists.
-- One bullet per user-facing change. Skip internal refactors unless they alter behavior or dependencies.
+- **Scope:** every notable change since the previous release tag, including commits made after that release and uncommitted work still in the tree. Find the previous tag with `git describe --tags --abbrev=0`; gather commits with `git log --oneline <tag>..HEAD`, and pending work with `git status --short` and `git diff`.
+- Read the existing sections first. Do not repeat a bullet an earlier version already lists; if a notable change was missed, add it here.
+- One bullet per notable change, ordered by importance rather than commit order. Skip pure internal refactors unless they change behavior or dependencies.
 - The section must exist and be non-empty. `release-notes.mjs` fails otherwise, and the release tag must equal the manifest version exactly with no `v` prefix.
 
 ## 3. Verify
