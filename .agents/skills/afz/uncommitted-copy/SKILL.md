@@ -7,7 +7,9 @@ metadata:
 
 # Build and copy uncommitted
 
-Deploy whatever is in the working tree right now, without committing, pushing, or bumping the version.
+Copy whatever is in the working tree into the local Obsidian vault, without committing, pushing, tagging, or bumping the version.
+
+This is a **copy to vault**, not a release. It publishes nothing.
 
 ## 1. Build
 

@@ -7,7 +7,7 @@ metadata:
 
 # Commit and push
 
-Commit the current work and push it to both remotes. For a version bump use `commit-push-increment`; for a release build copied into the sandbox vault use `commit-push-increment-deploy`.
+Commit the current work and push it to both remotes. For a version bump use `commit-push-increment`; to publish a release use `commit-push-increment-deploy`; to copy the build into the vault use `commit-copy`.
 
 ## 1. Inspect
 

@@ -7,7 +7,9 @@ metadata:
 
 # Commit and copy to vault
 
-Build, commit every change, then deploy the build into the Obsidian vault.
+Build, commit every change, then copy the build into the local Obsidian vault.
+
+This is a **copy to vault**, not a release. It publishes nothing, pushes nothing, and tags nothing.
 
 ## 1. Build
 

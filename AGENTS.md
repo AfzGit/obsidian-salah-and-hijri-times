@@ -41,6 +41,15 @@ No separate typecheck script. Before finishing, run `lint:obsidian`, `build`, th
 
 The Forgejo certificate is trusted by Windows but not by Git's OpenSSL backend, so this clone sets `http.sslBackend=schannel` locally. If a fresh clone fails with "unable to get local issuer certificate", run `git config http.sslBackend schannel` in it.
 
+## Releases and vault copies
+
+Two different actions, never called by the same name:
+
+- **Release** — a GitHub Release. Push tag `<manifest.json version>` (exact match, no `v` prefix) to `origin`; `.github/workflows/release.yml` runs tests and the build, then attaches `main.js`, `manifest.json`, and `styles.css`. `CHANGELOG.md` supplies the notes, so the matching `## <version>` section must exist and be non-empty.
+- **Copy to vault** — write `main.js`, `manifest.json`, and `styles.css` into the local Obsidian vault. It publishes nothing. Never call it a deploy or a release.
+
+Windows vault path: `C:/Users/malan/OneDrive/Documents/Obsidian/Islam`; the plugin folder is `.obsidian/plugins/salah-hijri-times`. Linux has no vault path configured yet.
+
 ## Multi-Agent Orchestration
 
 - **Main agent as coordinator:** The main agent plans, delegates, coordinates subagents, tracks progress, reviews their work, and integrates the final implementation.

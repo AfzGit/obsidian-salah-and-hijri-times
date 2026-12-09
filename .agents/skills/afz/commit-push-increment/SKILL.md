@@ -1,13 +1,15 @@
 ---
 name: Commit, push, and bump patch
-description: "Increment the plugin patch version, add a matching CHANGELOG section, run lint, build, and tests, commit, then push to GitHub (origin) and Forgejo (forgejo). Does not tag or deploy."
+description: "Increment the plugin patch version, add a matching CHANGELOG section, run lint, build, and tests, commit, then push to GitHub (origin) and Forgejo (forgejo). Does not tag, release, or copy to the vault."
 metadata:
   opencode/autoinvoke: false
 ---
 
 # Commit, push, and bump patch
 
-Same as `commit-push`, plus a patch version bump (`x.y.z` to `x.y.z+1`) with a matching changelog section. Use `commit-push-increment-deploy` when the build should also be copied into `sandbox-vault`.
+Same as `commit-push`, plus a patch version bump (`x.y.z` to `x.y.z+1`) with a matching changelog section.
+
+It does **not** release. A GitHub release needs a pushed tag, which is the `commit-push-increment-deploy` skill. It also does not copy files into the Obsidian vault.
 
 ## 1. Bump the patch version
 
