@@ -36,6 +36,11 @@ No separate typecheck script. Before finishing, run `lint:obsidian`, `build`, th
 
 `origin` is GitHub; `forgejo` is the self-hosted mirror. `main` tracks `forgejo/main`, so a bare `git push` skips GitHub. When the user asks to push, push to both `origin` and `forgejo` (branches and tags) unless they specify otherwise.
 
+- `origin` — `https://github.com/AfzGit/obsidian-salah-and-hijri-times.git`
+- `forgejo` — `https://forgejo.home.arpa/afz/obsidian-salah-and-hijri-times.git`
+
+The Forgejo certificate is trusted by Windows but not by Git's OpenSSL backend, so this clone sets `http.sslBackend=schannel` locally. If a fresh clone fails with "unable to get local issuer certificate", run `git config http.sslBackend schannel` in it.
+
 ## Multi-Agent Orchestration
 
 - **Main agent as coordinator:** The main agent plans, delegates, coordinates subagents, tracks progress, reviews their work, and integrates the final implementation.
