@@ -9,7 +9,7 @@ metadata:
 
 Same as `commit-push`, plus a patch version bump (`x.y.z` to `x.y.z+1`) with a matching changelog section.
 
-It does **not** release. A GitHub release needs a pushed tag, which is the `commit-push-increment-deploy` skill. It also does not copy files into the Obsidian vault.
+It does **not** release. A GitHub release needs a pushed tag, which is the `commit-push-increment-deploy` skill. It also does not copy files into the Obsidian vault. To only bump the version and update the changelog, use `increment-version`.
 
 ## 1. Bump the patch version
 
