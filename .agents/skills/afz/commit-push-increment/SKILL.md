@@ -1,0 +1,66 @@
+---
+name: Commit, push, and bump patch
+description: "Increment the plugin patch version, add a matching CHANGELOG section, run lint, build, and tests, commit, then push to GitHub (origin) and Forgejo (forgejo). Does not tag or deploy."
+metadata:
+  opencode/autoinvoke: false
+---
+
+# Commit, push, and bump patch
+
+Same as `commit-push`, plus a patch version bump (`x.y.z` to `x.y.z+1`) with a matching changelog section. Use `commit-push-increment-deploy` when the build should also be copied into `sandbox-vault`.
+
+## 1. Bump the patch version
+
+```powershell
+npm run bump:patch
+```
+
+It updates `manifest.json`, `package.json`, `package-lock.json`, and `versions.json`. Read the new version from `manifest.json`; the other three must match it.
+
+## 2. Write the changelog section
+
+`npm run bump:patch` does not touch `CHANGELOG.md`. Add a section directly under `# Changelog`:
+
+```md
+## <new version>
+
+- <user-visible change>
+```
+
+- Summarize what changed since the previous release. Use `git log --oneline` since the last tag, or the full history when no tag exists.
+- One bullet per user-facing change. Skip internal refactors unless they alter behavior or dependencies.
+- The section must exist and be non-empty. `release-notes.mjs` fails otherwise, and the release tag must equal the manifest version exactly with no `v` prefix.
+- Match the existing style: sentence case, one line per bullet.
+
+## 3. Verify
+
+Run these in order and stop at the first failure:
+
+1. `npm run lint:obsidian` — must be zero errors and warnings.
+2. `npm run build` — the only typecheck.
+3. `npm test`
+
+New prayer or Islamic proper nouns added to UI text must also be added to `brands` in `eslint.config.mjs`, or lint fails.
+
+## 4. Commit
+
+- Stage `manifest.json`, `package.json`, `package-lock.json`, `versions.json`, `CHANGELOG.md`, and the code changes.
+- Never stage `main.js`; it is generated and gitignored.
+- Subject: `Release <new version>` unless the user gave another message.
+
+## 5. Push
+
+```powershell
+git push origin main
+git push forgejo main
+```
+
+- Push to both. `main` tracks `forgejo/main`, so a bare `git push` skips GitHub.
+- If Forgejo fails with "unable to get local issuer certificate", run `git config http.sslBackend schannel` and retry.
+- Do not create a tag unless the user asks. The release workflow runs on any pushed tag, so tagging publishes immediately.
+
+## 6. Confirm
+
+- The version matches in `manifest.json`, `package.json`, and the `## <version>` heading in `CHANGELOG.md`.
+- `git status --short` is clean and both remotes point at the new commit.
+- Report the new version, the commit hash, and that both remotes are updated.
