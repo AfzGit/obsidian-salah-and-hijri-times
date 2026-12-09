@@ -35,3 +35,40 @@ No separate typecheck script. Before finishing, run `lint:obsidian`, `build`, th
 ## Git
 
 `origin` is GitHub; `forgejo` is the self-hosted mirror. `main` tracks `forgejo/main`, so a bare `git push` skips GitHub. When the user asks to push, push to both `origin` and `forgejo` (branches and tags) unless they specify otherwise.
+
+## Multi-Agent Orchestration
+
+- **Main agent as coordinator:** The main agent plans, delegates, coordinates subagents, tracks progress, reviews their work, and integrates the final implementation.
+- **Delegate implementation:** For substantial features or tasks that can be divided into independent workstreams, spawn specialized subagents to implement them.
+- **Parallel execution:** When multiple independent features or tasks need implementation, delegate them to separate subagents and run them in parallel whenever possible.
+- **Clear ownership:** Give each subagent a clearly defined scope, expected deliverables, relevant context, and file ownership. Avoid having multiple agents modify the same files simultaneously unless their changes are explicitly coordinated.
+- **Subagent reports:** Every subagent must return a concise summary containing:
+  - What it implemented or investigated.
+  - Files created or modified.
+  - Tests executed and their results.
+  - Any outstanding issues, limitations, or decisions requiring the main agent's attention.
+- **Main agent review:** The main agent must review subagent results and changes, resolve conflicts, and ensure everything integrates correctly. Do not blindly trust delegated implementations.
+- **Testing is mandatory:** After implementing a feature, run the relevant tests. After integrating multiple features, run the appropriate integration tests and the project's relevant test suite. Fix failures before considering the work complete. Never claim tests passed if they were not executed. For this repo that means `npm run lint:obsidian`, `npm run build`, then `npm test`, with tests kept in `tests/plugin.test.ts`.
+- **Progress checklist:** At the beginning of substantial tasks, create a checklist of implementation steps. Keep it updated as work progresses, marking tasks completed, in progress, or blocked. Include delegated tasks and their status.
+- **Final report:** Before finishing, provide a summary of completed work, tests and their results, and any remaining issues.
+
+### Delegation Guidelines
+
+- Prefer subagents for independent, parallelizable tasks.
+- Use specialized agents for research, implementation, code review, and testing when appropriate.
+- Do not spawn subagents for trivial changes or tasks with tightly coupled dependencies.
+- The main agent remains accountable for the overall quality and correctness of the final implementation.
+
+### User-Friendly Final Main Agent Response
+
+- **Emojis:** Lead each bullet with a fitting emoji so the response is easy to scan. Keep it to one emoji per item, not decoration around every sentence.
+- **Plain language:** Write the main agent's final response in simple, non-technical language. Avoid unnecessary jargon, internal implementation details, and complicated explanations. (📝)
+- **What changed:** Briefly list what was implemented, fixed, or modified. (🔧)
+- **User impact:** Explain what the changes mean for the end user, including how they improve the experience or solve the original problem. (👤)
+- **Testing:** Briefly state what tests were run and whether they passed or failed. (🧪)
+- **To-do:** Mention anything incomplete or requiring attention. (📋)
+- **Be concise:** Focus on the important outcomes rather than describing every implementation detail. (✂️)
+- **Recommend:** Concisely recommend the next step(s) forward. (👉)
+- **Warnings:** Anything critical, urgent or in the future that the user should be made aware of. (⚠️)
+
+The final response should let someone without programming knowledge quickly understand: what was done, what changed for them, whether everything works, and whether anything is left To-do (and what comes next).
