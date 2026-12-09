@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.2
+
+- Maintenance release with no user-facing plugin changes; updates project tooling and documentation only.
+
 ## 1.3.1
 
 - Added a **High-latitude adjustment** setting (middle of the night, one-seventh of the night, or angle-based) and send it to the prayer and calendar services.

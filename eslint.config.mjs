@@ -8,6 +8,7 @@ export default defineConfig([
       "main.js",
       "node_modules/**",
       ".test-build/**",
+      ".agents/**",
       "sandbox-vault/**",
       "another-implementation.tsx",
       "*.patch",
