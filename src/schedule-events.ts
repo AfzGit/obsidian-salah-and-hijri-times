@@ -26,11 +26,14 @@ export function buildConfiguredEvents(schedule: Schedule, settings: Settings): T
       ? "Fajr"
       : name;
     const base = schedule.prayers.find(prayer => prayer.name === baseName);
-    const time = rule.mode === "fixed"
-      ? rule.time
-      : rule.mode === "offset" && base
-        ? formatTime((parseTime(base.time) ?? 0) + rule.minutes)
-        : "";
+    let time = "";
+    if (rule.mode === "fixed") {
+      time = rule.time;
+    } else if (rule.mode === "offset" && base) {
+      // Skip an unparseable provider time instead of anchoring the Iqama to midnight.
+      const baseMinutes = parseTime(base.time);
+      if (baseMinutes !== null) time = formatTime(baseMinutes + rule.minutes);
+    }
     if (time) events.push({ name: name === "Sunrise" ? "Duha prayer" : name === "Tahajjud" ? "Tahajjud Qiyam" : `${name} Iqama`, time, kind: "iqama" });
   }
 

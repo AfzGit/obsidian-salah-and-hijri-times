@@ -44,7 +44,7 @@ import { LocationSearchModal } from "./src/location-picker";
 import { loadSchedule } from "./src/prayer-times";
 import { buildConfiguredEvents } from "./src/schedule-events";
 import { renderStatusTemplate } from "./src/status-template";
-import { clock, formatClock, nextEvent, nextOccurrenceInstant, parseTime } from "./src/time";
+import { formatClock, nextEvent, nextOccurrenceInstant, parseTime } from "./src/time";
 import { addButtonIcon, addInlineIcon, createIconHeading } from "./src/ui-icons";
 import { jumuahRuleForSelection, jumuahRuleSelection } from "./src/jumuah";
 import { CoalescedWriter } from "./src/persistence";
@@ -60,7 +60,9 @@ import {
   specialDayNotice,
   specialDaysForDay,
 } from "./src/islamic-events";
-import { shouldShowHijriMonthReminder } from "./src/hijri-reminders";
+import { shouldShowHijriMonthReminder, specialDayNoticeKey } from "./src/hijri-reminders";
+import { CALENDAR_RULE_DEFAULTS, EVENT_RULE_DEFAULTS, setRuleToggle } from "./src/event-rules";
+import { parseCoordinateInput, parseIntegerInput } from "./src/settings-values";
 import {
   TIME_WHEEL_ROW_HEIGHT,
   TIME_WHEEL_SPACER_ROWS,
@@ -239,7 +241,7 @@ function scheduleLines(schedule: Schedule, events: TimelineEvent[], settings: Se
     const iqama = events.find((event) => event.kind === "iqama" && event.name === iqamaEventName(prayer.name));
     rows.push(prayerDisplayName(prayer.name) + ": " + displayClock(prayer.time, use24Hour) + " [" + (iqama ? displayClock(iqama.time, use24Hour) : "—") + "]");
     if (prayer.name === "Dhuhr" && hasJumuah) {
-      const khutbah = displayClock(khutbahEvent?.time ?? prayer.time, use24Hour);
+      const khutbah = khutbahEvent ? displayClock(khutbahEvent.time, use24Hour) : "—";
       const jumuahIqama = jumuahIqamaEvent ? displayClock(jumuahIqamaEvent.time, use24Hour) : "—";
       rows.push("Jumu'ah: " + khutbah + " [" + jumuahIqama + "]");
     }
@@ -296,6 +298,7 @@ export default class SalahPlugin extends Plugin {
   private minuteTimer = 0;
   private refreshTimer = 0;
   private scheduleRefreshSequence = 0;
+  private locationRequestId = 0;
   private loadingLocation = false;
   private notificationAudioContext: AudioContext | null = null;
   private settingsWriter!: CoalescedWriter<Settings>;
@@ -305,6 +308,7 @@ export default class SalahPlugin extends Plugin {
   private eventsCache: { schedule: Schedule; revision: number; events: TimelineEvent[] } | null = null;
   private lastStatusTooltip = "";
   private unloaded = false;
+  private dayRefreshKey = "";
 
   /** Register commands and UI, then defer the first network work until layout is ready. */
   async onload(): Promise<void> {
@@ -476,8 +480,13 @@ export default class SalahPlugin extends Plugin {
   async detectAgain(announceSuccess = true): Promise<void> {
     if (this.loadingLocation) return;
     this.loadingLocation = true;
+    const requestId = ++this.locationRequestId;
     try {
       const result = await detectLocation(announceSuccess);
+      // A manual location chosen while the lookup was pending wins, and a
+      // disabled plugin must not write settings after unload.
+      if (this.unloaded || requestId !== this.locationRequestId) return;
+      this.cancelQueuedRefresh();
       this.settings.coordinates = result.coordinates;
       this.settings.locationName = result.name;
       this.settings.cachedSchedule = null;
@@ -531,6 +540,9 @@ export default class SalahPlugin extends Plugin {
       new Notice("Coordinates must be latitude −90 to 90 and longitude −180 to 180.", 10_000);
       return;
     }
+    // Supersede any in-flight IP lookup and cancel a refresh queued by a text edit.
+    this.locationRequestId++;
+    this.cancelQueuedRefresh();
     this.settings.coordinates = coordinates;
     this.settings.locationName = name || "Manual location";
     this.settings.cachedSchedule = null;
@@ -602,6 +614,25 @@ export default class SalahPlugin extends Plugin {
     this.refreshDebounceTimer = 0;
   }
 
+  /**
+   * Refresh once when the location's calendar day moves past the loaded schedule.
+   *
+   * The background timer only runs every `refreshMinutes`, so without this the
+   * status bar and Hijri date can stay on yesterday for up to half an hour after
+   * midnight. Mark the day before fetching so an offline failure retries with the
+   * normal timer instead of every minute.
+   */
+  private refreshIfDayChanged(): void {
+    const schedule = this.schedule;
+    if (!schedule || this.unloaded) return;
+    const loadedDate = schedule.localDate ?? this.settings.cachedSchedule?.locationDate;
+    if (!loadedDate) return;
+    const today = dateAtLocation(new Date(), schedule.timezone);
+    if (today === loadedDate || this.dayRefreshKey === today) return;
+    this.dayRefreshKey = today;
+    void this.refreshSchedule(false);
+  }
+
   /** Re-arm the independent background refresh timer after success or failure. */
   private armRefreshTimer(): void {
     window.clearInterval(this.refreshTimer);
@@ -659,6 +690,7 @@ export default class SalahPlugin extends Plugin {
   /** Align countdown updates to minute boundaries and check due notifications. */
   tick(): void {
     if (this.unloaded) return;
+    this.refreshIfDayChanged();
     this.renderStatus();
     this.checkNotifications();
     this.checkHijriMonthReminder();
@@ -687,7 +719,7 @@ export default class SalahPlugin extends Plugin {
       if (rule.reached && eventMinute === nowMinute) {
         remember(
           nowDateKey + "|reached|" + event.kind + "|" + event.name + "|" + event.time,
-          event.name + " time reached (" + clock(event.time) + ")",
+          event.name + " time reached (" + displayClock(event.time, this.settings.use24HourTime) + ")",
         );
       }
       if (rule.advance && lead > 0) {
@@ -696,12 +728,12 @@ export default class SalahPlugin extends Plugin {
         if (Math.ceil((target.getTime() - now.getTime()) / 60_000) === lead) {
           remember(
             locationDateKey(target, timeZone) + "|before-" + lead + "|" + event.kind + "|" + event.name + "|" + event.time,
-            lead + " minute" + (lead === 1 ? "" : "s") + " until " + event.name + " (" + clock(event.time) + ")",
+            lead + " minute" + (lead === 1 ? "" : "s") + " until " + event.name + " (" + displayClock(event.time, this.settings.use24HourTime) + ")",
           );
         }
       }
     }
-    this.collectSpecialDayMessages(nowDateKey, remember);
+    this.collectSpecialDayMessages(remember);
     if (ledger.notifications.length === 0) return;
     this.settings.notifiedTimeKeys = ledger.keys();
     void this.settingsWriter.flush().catch((error: unknown) => console.error("Couldn't save notification history.", error));
@@ -710,7 +742,7 @@ export default class SalahPlugin extends Plugin {
   }
 
   /** Add one notice per enabled Islamic-calendar event on its scheduled day. */
-  private collectSpecialDayMessages(nowDateKey: string, remember: (key: string, message: string) => void): void {
+  private collectSpecialDayMessages(remember: (key: string, message: string) => void): void {
     if (!this.schedule) return;
     const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(this.schedule.hijriNumeric);
     if (!match) return;
@@ -721,8 +753,12 @@ export default class SalahPlugin extends Plugin {
       if (!shouldNotifySpecialDay(definition, day)) continue;
       const rule = this.settings.eventNotifications["calendar|" + definition.id] ?? { reached: true, advance: false };
       if (!rule.reached) continue;
+      // Key by Hijri day: the schedule can still hold yesterday's date just
+      // after midnight, and a Gregorian-date key would repeat the notice.
+      const key = specialDayNoticeKey(this.schedule.hijriNumeric, definition.id);
+      if (!key) continue;
       remember(
-        nowDateKey + "|calendar|" + definition.id + "|" + day,
+        key,
         specialDayNotice(definition, day, HIJRI_MONTH_NAMES[month - 1]),
       );
     }
@@ -950,7 +986,7 @@ class ScheduleModal extends Modal {
         const jumuahLabel = jumuahRow.createEl("th", { cls: "salah-schedule-name", text: "Jumu'ah" });
         jumuahLabel.setAttr("scope", "row");
         jumuahRow.createEl("td", { cls: "salah-schedule-colon", text: ":" });
-        jumuahRow.createEl("td", { cls: "salah-schedule-prayer-time", text: displayClock(khutbahEvent?.time ?? prayer.time, use24Hour) });
+        jumuahRow.createEl("td", { cls: "salah-schedule-prayer-time", text: khutbahEvent ? displayClock(khutbahEvent.time, use24Hour) : "—" });
         jumuahRow.createEl("td", {
           cls: "salah-schedule-iqama-time",
           text: "[" + (jumuahIqamaEvent ? displayClock(jumuahIqamaEvent.time, use24Hour) : "—") + "]",
@@ -1009,8 +1045,8 @@ class HijriOffsetModal extends Modal {
     });
     new Setting(this.contentEl)
       .addButton((button) => addButtonIcon(button.setButtonText("Save").setCta(), "check").onClick(() => {
-        const offset = Number(state.input?.value);
-        if (!Number.isInteger(offset) || Math.abs(offset) > 30) {
+        const offset = parseIntegerInput(state.input?.value ?? "", -30, 30);
+        if (offset === null) {
           new Notice("Enter a whole number from -30 to 30.", 10_000);
           return;
         }
@@ -1233,20 +1269,18 @@ class EventNotificationModal extends Modal {
     heading.createDiv({ text: "Prayer / event" });
     heading.createDiv({ cls: "salah-event-at-time", text: "At time" });
     heading.createDiv({ cls: "salah-event-in-advance", text: "In advance" });
-    const updated: Record<string, EventNotificationRule> = { ...this.current };
+    let updated: Record<string, EventNotificationRule> = { ...this.current };
     const eventToggles: HTMLInputElement[] = [];
     for (const event of this.events) {
       const key = eventNotificationKey(event);
-      const value = updated[key] ?? { reached: true, advance: true };
+      const value = updated[key] ?? EVENT_RULE_DEFAULTS;
       const row = grid.createDiv({ cls: "salah-notification-row" });
       row.createDiv({ cls: "salah-notification-name", text: event.name });
       eventToggles.push(this.addEventToggle(row, "salah-event-at-time", event.name + " at time", value.reached, (enabled) => {
-        updated[key] = { ...value, reached: enabled };
-        value.reached = enabled;
+        updated = setRuleToggle(updated, key, "reached", enabled);
       }));
       eventToggles.push(this.addEventToggle(row, "salah-event-in-advance", event.name + " in advance", value.advance, (enabled) => {
-        updated[key] = { ...value, advance: enabled };
-        value.advance = enabled;
+        updated = setRuleToggle(updated, key, "advance", enabled);
       }));
     }
     const setAllEvents = (enabled: boolean): void => {
@@ -1263,11 +1297,11 @@ class EventNotificationModal extends Modal {
     calendarHeading.createDiv();
     for (const option of SPECIAL_HIGHLIGHT_OPTIONS) {
       const key = "calendar|" + option.id;
-      const value = updated[key] ?? { reached: true, advance: false };
+      const value = updated[key] ?? CALENDAR_RULE_DEFAULTS;
       const row = grid.createDiv({ cls: "salah-notification-row" });
       row.createDiv({ cls: "salah-notification-name", text: option.label });
       eventToggles.push(this.addEventToggle(row, "salah-event-at-time", option.label + " reminder", value.reached, (enabled) => {
-        updated[key] = { reached: enabled, advance: false };
+        updated = setRuleToggle(updated, key, "reached", enabled, CALENDAR_RULE_DEFAULTS);
       }));
       row.createDiv();
     }
@@ -1618,20 +1652,32 @@ class SalahSettingsTab extends PluginSettingTab {
   }
 
   private renderLocationSettings(container: HTMLElement): void {
-    let latitude = this.plugin.settings.coordinates?.latitude ?? 0;
-    let longitude = this.plugin.settings.coordinates?.longitude ?? 0;
+    let latitude = this.plugin.settings.coordinates?.latitude ?? Number.NaN;
+    let longitude = this.plugin.settings.coordinates?.longitude ?? Number.NaN;
     let locationName = this.plugin.settings.locationName;
     new Setting(container)
       .setName("Current location")
       .setDesc(`${locationName || "No location detected yet."}; detect, search, or save coordinates below.`)
       .addButton((button) => addButtonIcon(button.setButtonText("Detect location"), "locate-fixed").onClick(() => {
-        void this.plugin.detectAgain(false).then(() => this.refreshAtCurrentScroll());
+        const tab = this.activeTab;
+        void this.plugin.detectAgain(false).then(() => {
+          // Re-render only if the user is still on this tab; otherwise the
+          // refresh would discard unsaved input in the tab they switched to.
+          if (this.activeTab === tab) this.refreshAtCurrentScroll();
+        });
       }))
       .addButton((button) => addButtonIcon(button.setButtonText("Choose location"), "map-pin").onClick(() => {
-        this.plugin.openLocationPicker(() => this.refreshAtCurrentScroll());
+        const tab = this.activeTab;
+        this.plugin.openLocationPicker(() => {
+          if (this.activeTab === tab) this.refreshAtCurrentScroll();
+        });
       }))
-      .addButton((button) => addButtonIcon(button.setButtonText("Save coordinates"), "save").onClick(() =>
-        void this.plugin.setLocation({ latitude, longitude }, locationName || "Manual location")));
+      .addButton((button) => addButtonIcon(button.setButtonText("Save coordinates"), "save").onClick(() => {
+        const tab = this.activeTab;
+        void this.plugin.setLocation({ latitude, longitude }, locationName || "Manual location").then(() => {
+          if (this.activeTab === tab) this.refreshAtCurrentScroll();
+        });
+      }));
     new Setting(container)
       .setName("Latitude")
       .setDesc("Latitude −90 to 90; for example, 40.7128.")
@@ -1639,7 +1685,7 @@ class SalahSettingsTab extends PluginSettingTab {
         .setPlaceholder("e.g. 40.7128")
         .setValue(this.plugin.settings.coordinates ? String(latitude) : "")
         .onChange((value) => {
-          latitude = value.trim() ? Number(value) : NaN;
+          latitude = parseCoordinateInput(value);
         }));
     new Setting(container)
       .setName("Longitude")
@@ -1648,7 +1694,7 @@ class SalahSettingsTab extends PluginSettingTab {
         .setPlaceholder("e.g. -74.0060")
         .setValue(this.plugin.settings.coordinates ? String(longitude) : "")
         .onChange((value) => {
-          longitude = value.trim() ? Number(value) : NaN;
+          longitude = parseCoordinateInput(value);
         }));
     new Setting(container)
       .setName("Location name")
@@ -1684,8 +1730,8 @@ class SalahSettingsTab extends PluginSettingTab {
         }));
     const hijriState: { input: HTMLInputElement | null } = { input: null };
     const changeHijriOffset = (amount: number): void => {
-      const typed = Number(hijriState.input?.value);
-      const current = Number.isInteger(typed) ? typed : this.plugin.settings.hijriOffset;
+      const typed = hijriState.input ? parseIntegerInput(hijriState.input.value, -30, 30) : null;
+      const current = typed ?? this.plugin.settings.hijriOffset;
       const offset = current + amount;
       if (Math.abs(offset) > 30) return;
       this.plugin.settings.hijriOffset = offset;
@@ -1696,8 +1742,8 @@ class SalahSettingsTab extends PluginSettingTab {
       .setName("Hijri offset (days)")
       .addText((text) => {
         text.setValue(String(this.plugin.settings.hijriOffset)).onChange((value) => {
-          const offset = Number(value);
-          if (Number.isInteger(offset) && Math.abs(offset) <= 30) {
+          const offset = parseIntegerInput(value, -30, 30);
+          if (offset !== null) {
             this.plugin.settings.hijriOffset = offset;
             this.plugin.queueSettingsChange(true);
           }
@@ -1719,8 +1765,8 @@ class SalahSettingsTab extends PluginSettingTab {
           .setPlaceholder("0")
           .setValue(String(this.plugin.settings.prayerTimeOffsets?.[prayer] ?? 0))
           .onChange((value) => {
-            const offset = Number(value);
-            if (Number.isInteger(offset) && Math.abs(offset) <= 180) {
+            const offset = parseIntegerInput(value, -180, 180);
+            if (offset !== null) {
               this.plugin.settings.prayerTimeOffsets = {
                 ...this.plugin.settings.prayerTimeOffsets,
                 [prayer]: offset,
@@ -1861,8 +1907,8 @@ class SalahSettingsTab extends PluginSettingTab {
       .setName("Refresh interval (minutes)")
       .setDesc("Minutes between automatic refreshes.")
       .addText((text) => text.setValue(String(this.plugin.settings.refreshMinutes)).onChange((value) => {
-        const minutes = Number(value);
-        if (Number.isInteger(minutes) && minutes >= 5) {
+        const minutes = parseIntegerInput(value, 5, Number.MAX_SAFE_INTEGER);
+        if (minutes !== null) {
           this.plugin.settings.refreshMinutes = minutes;
           this.plugin.queueSettingsChange(true);
         }
@@ -1905,8 +1951,8 @@ class SalahSettingsTab extends PluginSettingTab {
 
   /** Validate a minute setting before persisting it; invalid input leaves the old value. */
   updateMinutes(value: string, key: NumericSettingKey, min = 0, max = 1439): void {
-    const minutes = Number(value);
-    if (!Number.isInteger(minutes) || minutes < min || minutes > max) return;
+    const minutes = parseIntegerInput(value, min, max);
+    if (minutes === null) return;
     this.plugin.settings[key] = minutes;
     this.plugin.queueSettingsChange(false);
   }
@@ -1962,7 +2008,7 @@ class SalahSettingsTab extends PluginSettingTab {
     for (const [index, event] of this.plugin.settings.customTimes.entries()) {
       new Setting(container)
         .setName(event.name)
-        .setDesc(clock(event.time))
+        .setDesc(displayClock(event.time, this.plugin.settings.use24HourTime))
         .addButton((button) => addButtonIcon(button.setButtonText("Remove"), "trash-2").onClick(() => {
           this.plugin.settings.customTimes.splice(index, 1);
           void this.plugin.persistSettings();

@@ -48,6 +48,10 @@ import {
 } from "../src/calendar-cache";
 import { isValidSchedule, usableCachedSchedule } from "../src/schedule-cache";
 import { NotificationLedger } from "../src/notification-ledger";
+import { parseCoordinateInput, parseIntegerInput } from "../src/settings-values";
+import { CALENDAR_RULE_DEFAULTS, setRuleToggle } from "../src/event-rules";
+import { specialDayNoticeKey } from "../src/hijri-reminders";
+import { resolveCalendarView } from "../src/calendar-fallback";
 
 describe("clock and countdown math", () => {
   it("validates 24-hour times", () => {
@@ -212,6 +216,14 @@ describe("configured prayer events", () => {
     assert.ok(events.some(event => event.name === "Isha Iqama" && event.time === "20:30"));
     assert.ok(events.some(event => event.name === "Evening" && event.time === "00:00"));
     assert.equal(events.some(event => event.name === "Bad"), false);
+  });
+  it("skips an offset Iqama when the base prayer time cannot be parsed", () => {
+    const broken: Schedule = {
+      ...schedule,
+      prayers: schedule.prayers.map(prayer => prayer.name === "Fajr" ? { ...prayer, time: "not-a-time" } : prayer),
+    };
+    const events = buildConfiguredEvents(broken, settings);
+    assert.equal(events.some(event => event.name === "Tahajjud Qiyam"), false);
   });
 });
 describe("IP location parsing", () => {
@@ -808,5 +820,78 @@ describe("prayer minute calculations and formatting", () => {
     assert.equal(formatClock(18 * 60 + 12, false), "6:12 pm");
     assert.equal(formatClock(18 * 60 + 12, true), "18:12");
     assert.equal(formatClock(-1, true), "23:59");
+  });
+});
+
+describe("numeric input parsing", () => {
+  it("treats blank fields as missing instead of zero", () => {
+    assert.equal(parseIntegerInput("", 0, 10), null);
+    assert.equal(parseIntegerInput("   ", 0, 10), null);
+    assert.equal(parseIntegerInput("0", 0, 10), 0);
+    assert.equal(parseIntegerInput("-5", -30, 30), -5);
+    assert.equal(parseIntegerInput("1.5", 0, 10), null);
+    assert.equal(parseIntegerInput("11", 0, 10), null);
+  });
+
+  it("keeps blank coordinates invalid so they cannot save as zero", () => {
+    assert.ok(Number.isNaN(parseCoordinateInput("")));
+    assert.ok(Number.isNaN(parseCoordinateInput("  ")));
+    assert.equal(parseCoordinateInput("40.7128"), 40.7128);
+    assert.equal(validCoordinates({ latitude: parseCoordinateInput(""), longitude: parseCoordinateInput("") }), false);
+  });
+});
+
+describe("notification rule toggles", () => {
+  const key = "prayer|Fajr";
+
+  it("changes one column without reverting the other", () => {
+    const initial = { [key]: { reached: true, advance: true } };
+    const atTimeOff = setRuleToggle(initial, key, "reached", false);
+    const bothOff = setRuleToggle(atTimeOff, key, "advance", false);
+    assert.deepEqual(bothOff[key], { reached: false, advance: false });
+    assert.deepEqual(atTimeOff[key], { reached: false, advance: true });
+  });
+
+  it("never mutates the saved rules, so Cancel discards changes", () => {
+    const initial = { [key]: { reached: true, advance: true } };
+    const updated = setRuleToggle(initial, key, "reached", false);
+    assert.deepEqual(initial[key], { reached: true, advance: true });
+    assert.notEqual(updated, initial);
+  });
+
+  it("applies the calendar default to a missing key", () => {
+    const updated = setRuleToggle({}, "calendar|ashura", "reached", false, CALENDAR_RULE_DEFAULTS);
+    assert.deepEqual(updated["calendar|ashura"], { reached: false, advance: false });
+  });
+});
+
+describe("special day notice keys", () => {
+  it("does not vary with the Gregorian date, so a stale schedule cannot repeat a notice", () => {
+    assert.equal(specialDayNoticeKey("10/01/1448", "ashura"), specialDayNoticeKey("10/01/1448", "ashura"));
+  });
+
+  it("changes when the Hijri day changes", () => {
+    assert.notEqual(specialDayNoticeKey("10/01/1448", "ashura"), specialDayNoticeKey("11/01/1448", "ashura"));
+  });
+
+  it("rejects missing or impossible dates", () => {
+    assert.equal(specialDayNoticeKey("", "ashura"), null);
+    assert.equal(specialDayNoticeKey("31/13/1448", "ashura"), null);
+  });
+});
+
+describe("calendar month fallback", () => {
+  const today = { year: 2026, month: 12 };
+
+  it("shows the known Hijri month", () => {
+    assert.deepEqual(resolveCalendarView("hijri", 1448, 6, today), { mode: "hijri", year: 1448, month: 6, fellBack: false });
+  });
+
+  it("falls back to Gregorian instead of labelling the Gregorian year as Hijri", () => {
+    assert.deepEqual(resolveCalendarView("hijri", 0, 0, today), { mode: "gregorian", year: 2026, month: 12, fellBack: true });
+  });
+
+  it("leaves Gregorian mode unchanged", () => {
+    assert.deepEqual(resolveCalendarView("gregorian", 0, 0, today), { mode: "gregorian", year: 2026, month: 12, fellBack: false });
   });
 });

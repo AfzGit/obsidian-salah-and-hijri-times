@@ -1,4 +1,4 @@
-import { DropdownComponent, Modal, Setting, requestUrl } from "obsidian";
+import { DropdownComponent, Modal, Notice, Setting, requestUrl } from "obsidian";
 import type { App, Modifier } from "obsidian";
 import { formatClock, formatTime } from "./time";
 import { locationDateParts, shiftGregorianDate } from "./hijri-date";
@@ -10,6 +10,7 @@ import {
   normalizeCalendarDateKey,
 } from "./calendar-data";
 import type { CalendarApiDate, CalendarEntry } from "./calendar-data";
+import { resolveCalendarView } from "./calendar-fallback";
 import {
   LruCache,
   RequestCache,
@@ -146,14 +147,15 @@ export class PrayerCalendarModal extends Modal {
     } catch (error) {
       console.warn("Salah calendar could not determine the current Hijri month.", error);
     }
-    // Restore the user's preferred initial view even if the lookup fails or omits today.
-    this.mode = requestedMode;
-    if (requestedMode === "hijri" && this.currentHijriYear) {
-      this.year = this.currentHijriYear;
-      this.month = this.currentHijriMonth;
-    } else {
-      this.year = today.year;
-      this.month = today.month;
+    // Restore the user's preferred view when the Hijri month is known. When the
+    // lookup fails or omits today, fall back to Gregorian months rather than
+    // labelling the Gregorian year as a Hijri year ("2026 AH").
+    const view = resolveCalendarView(requestedMode, this.currentHijriYear, this.currentHijriMonth, today);
+    this.mode = view.mode;
+    this.year = view.year;
+    this.month = view.month;
+    if (view.fellBack) {
+      new Notice("Couldn't determine the Hijri month; showing Gregorian months.", 10_000);
     }
   }
 

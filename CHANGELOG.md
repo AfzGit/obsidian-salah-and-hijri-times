@@ -2,10 +2,18 @@
 
 ## 1.3.2
 
+- Fixed cancelled notification changes still taking effect; toggling an event's at-time and in-advance columns no longer reverts the other.
+- Prevented duplicate Islamic calendar reminders just after midnight by keying them to the Hijri day, and refresh the schedule when the local date changes so the status bar stops showing yesterday's times.
+- Kept a manually chosen location when an in-flight IP lookup finishes, and stopped pending lookups from writing settings after the plugin unloads.
+- Cancelled a queued refresh when the location changes or is saved, avoiding a duplicate request.
+- Stopped blank coordinate and minute fields from saving as zero, and refreshed the settings panel after saving manual coordinates.
+- Used the 24-hour setting in notification messages and custom-time descriptions.
+- Showed "—" for a disabled Khutbah instead of Dhuhr's time.
+- Fell back to Gregorian months instead of labelling the Gregorian year as a Hijri year.
+- Kept the event-notification grid from clipping on narrow screens.
 - Added project-local agent skills for committing, pulling, version bumps, GitHub releases, and copying builds into the vault.
 - Documented the GitHub and Forgejo remotes, the Forgejo TLS workaround, and the difference between a release and a vault copy.
 - Excluded the vendored agent skill bundles from ESLint so `npm run lint:obsidian` stays green.
-- No user-facing plugin changes in this release.
 
 ## 1.3.1
 
