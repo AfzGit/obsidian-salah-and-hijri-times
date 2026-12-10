@@ -297,6 +297,7 @@ export default class SalahPlugin extends Plugin {
   private statusBar: HTMLElement | null = null;
   private minuteTimer = 0;
   private refreshTimer = 0;
+  private refreshRetryTimer = 0;
   private scheduleRefreshSequence = 0;
   private locationRequestId = 0;
   private loadingLocation = false;
@@ -433,6 +434,8 @@ export default class SalahPlugin extends Plugin {
     this.unloaded = true;
     window.clearTimeout(this.minuteTimer);
     window.clearInterval(this.refreshTimer);
+    window.clearTimeout(this.refreshRetryTimer);
+    this.refreshRetryTimer = 0;
     window.clearTimeout(this.refreshDebounceTimer);
     this.refreshDebounceTimer = 0;
     this.eventsCache = null;
@@ -652,6 +655,8 @@ export default class SalahPlugin extends Plugin {
   async refreshSchedule(announceRecovery = true): Promise<boolean> {
     const coordinates = this.settings.coordinates;
     if (!coordinates) return false;
+    window.clearTimeout(this.refreshRetryTimer);
+    this.refreshRetryTimer = 0;
     const sequence = ++this.scheduleRefreshSequence;
     const settings: Settings = { ...this.settings, coordinates: { ...coordinates } };
     try {
@@ -678,13 +683,36 @@ export default class SalahPlugin extends Plugin {
     } catch (error) {
       if (this.unloaded || sequence !== this.scheduleRefreshSequence) return false;
       this.armRefreshTimer();
+      this.scheduleRetryAfterFailure();
       this.renderStatus();
       if (!this.refreshFailureNotified) {
         this.refreshFailureNotified = true;
-        new Notice("Couldn't refresh prayer times: " + (error instanceof Error ? error.message : "unknown error"), 10_000);
+        const kept = this.schedule || this.settings.cachedSchedule?.schedule;
+        new Notice(
+          "Couldn't refresh prayer times: " + (error instanceof Error ? error.message : "unknown error")
+            + (kept ? " Showing the last saved times and retrying shortly." : " Retrying shortly."),
+          10_000,
+        );
       }
       return false;
     }
+  }
+
+  /**
+   * Retry a failed refresh after a short delay.
+   *
+   * The normal timer waits `refreshMinutes` (often 30), which is far too long
+   * after a transient service error, and the service's outages last longer than
+   * the in-request retries. Re-arming every 30 seconds is still gentle and
+   * recovers the times without the user doing anything. Only one retry is
+   * queued at a time; a successful refresh has already cleared it.
+   */
+  private scheduleRetryAfterFailure(): void {
+    if (this.unloaded || this.refreshRetryTimer) return;
+    this.refreshRetryTimer = window.setTimeout(() => {
+      this.refreshRetryTimer = 0;
+      void this.refreshSchedule();
+    }, 30_000);
   }
 
   /** Align countdown updates to minute boundaries and check due notifications. */

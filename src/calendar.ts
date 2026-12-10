@@ -11,6 +11,7 @@ import {
 } from "./calendar-data";
 import type { CalendarApiDate, CalendarEntry } from "./calendar-data";
 import { resolveCalendarView } from "./calendar-fallback";
+import { fetchJson } from "./http";
 import {
   LruCache,
   RequestCache,
@@ -603,6 +604,31 @@ export class PrayerCalendarModal extends Modal {
     return result;
   }
 
+  /**
+   * Fetch one provider URL, retrying the service's intermittent 503 responses.
+   *
+   * `throw: false` keeps the status inspectable; the `.json` getter is read
+   * only on success because it throws on an HTML error page.
+   */
+  private async fetchServiceJson<T>(url: string, label: string): Promise<T> {
+    return fetchJson<T>(
+      async target => {
+        const response = await requestUrl({
+          url: target,
+          method: "GET",
+          headers: { Accept: "application/json" },
+          throw: false,
+        });
+        return {
+          status: response.status,
+          json: response.status >= 200 && response.status < 300 ? response.json : undefined,
+        };
+      },
+      url,
+      label,
+    );
+  }
+
   /** Fetch/cache one provider calendar month with no Hijri adjustment. */
   private async fetchCalendarMonth(endpoint: string, year: number, month: number): Promise<CalendarEntry[]> {
     const query = new URLSearchParams({
@@ -616,13 +642,10 @@ export class PrayerCalendarModal extends Modal {
     }
     const key = `${endpoint}/${year}/${month}?${query}`;
     return responseCache.load(key, async () => {
-      const response = await requestUrl({
-        url: `https://api.aladhan.com/v1/${endpoint}/${year}/${month}?${query}`,
-        method: "GET",
-        headers: { Accept: "application/json" },
-      });
-      if (response.status < 200 || response.status >= 300) throw new Error(`Calendar service HTTP ${response.status}.`);
-      const payload = response.json as CalendarResponse;
+      const payload = await this.fetchServiceJson<CalendarResponse>(
+        `https://api.aladhan.com/v1/${endpoint}/${year}/${month}?${query}`,
+        "Calendar service",
+      );
       if (payload.code !== 200 || !Array.isArray(payload.data)) throw new Error("The calendar service returned invalid data.");
       return mapCalendarDates(payload.data);
     });
@@ -639,13 +662,10 @@ export class PrayerCalendarModal extends Modal {
     const key = `${year}/${month}`;
     return hijriLabelCache.load(key, async () => {
       try {
-        const response = await requestUrl({
-          url: `https://api.aladhan.com/v1/gToHCalendar/${month}/${year}`,
-          method: "GET",
-          headers: { Accept: "application/json" },
-        });
-        if (response.status < 200 || response.status >= 300) throw new Error(`Hijri calendar service HTTP ${response.status}.`);
-        const payload = response.json as HijriCalendarResponse;
+        const payload = await this.fetchServiceJson<HijriCalendarResponse>(
+          `https://api.aladhan.com/v1/gToHCalendar/${month}/${year}`,
+          "Hijri calendar service",
+        );
         if (payload.code !== 200 || !Array.isArray(payload.data)) throw new Error("The Hijri calendar service returned invalid data.");
 
         const labels = new Map<string, HijriLabel>();

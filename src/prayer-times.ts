@@ -1,4 +1,5 @@
 import { requestUrl } from "obsidian";
+import { fetchJson } from "./http";
 import type { Settings, Schedule } from "./types";
 import { formatTime, parseTime } from "./time";
 import { nightTimeFromMinutes } from "./calendar-data";
@@ -51,11 +52,35 @@ function scheduleUrl(date: string, settings: Settings): URL {
   return url;
 }
 
-/** Fetch a date using Obsidian's native HTTP bridge, which also works on mobile. */
+/**
+ * Fetch one URL through Obsidian's native HTTP bridge, which also works on mobile.
+ *
+ * `throw: false` keeps a 503 inspectable so `fetchJson` can retry it instead of
+ * surfacing Obsidian's raw "Request failed, status 503" error. The `.json`
+ * getter is read only on success because it throws on an HTML error page.
+ */
+async function requestJson<T>(url: URL, label: string): Promise<T> {
+  return fetchJson<T>(
+    async target => {
+      const response = await requestUrl({
+        url: target,
+        method: "GET",
+        headers: { Accept: "application/json" },
+        throw: false,
+      });
+      return {
+        status: response.status,
+        json: response.status >= 200 && response.status < 300 ? response.json : undefined,
+      };
+    },
+    url.toString(),
+    label,
+  );
+}
+
+/** Fetch a date, retrying the service's intermittent 503 responses. */
 async function requestSchedule(url: URL): Promise<PrayerResponse> {
-  const response = await requestUrl({ url: url.toString(), method: "GET", headers: { Accept: "application/json" } });
-  if (response.status < 200 || response.status >= 300) throw new Error(`Prayer service HTTP ${response.status}.`);
-  const payload = response.json as PrayerResponse;
+  const payload = await requestJson<PrayerResponse>(url, "Prayer service");
   if (payload.code !== 200) throw new Error("No prayer timings returned.");
   return payload;
 }
@@ -70,9 +95,7 @@ async function requestSchedule(url: URL): Promise<PrayerResponse> {
 async function requestHijriConversion(date: string, settings: Settings): Promise<HijriDate> {
   const url = new URL(`https://api.aladhan.com/v1/gToH/${date}`);
   try {
-    const response = await requestUrl({ url: url.toString(), method: "GET", headers: { Accept: "application/json" } });
-    if (response.status < 200 || response.status >= 300) throw new Error(`Hijri service HTTP ${response.status}.`);
-    const payload = response.json as HijriResponse;
+    const payload = await requestJson<HijriResponse>(url, "Hijri service");
     if (payload.code !== 200 || !payload.data?.hijri) throw new Error("No Hijri date returned.");
     return payload.data.hijri;
   } catch (error) {

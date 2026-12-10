@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.3
+
+- Retried prayer-time and calendar requests when the prayer service answers a temporary 503, instead of giving up on the first failure.
+- Retried a failed refresh automatically after 30 seconds, so times recover without waiting for the next scheduled refresh.
+- Replaced Obsidian's raw "Request failed" text with a message naming the service and status, and noted when the last saved times are still on screen.
+
 ## 1.3.2
 
 - Fixed cancelled notification changes still taking effect; toggling an event's at-time and in-advance columns no longer reverts the other.

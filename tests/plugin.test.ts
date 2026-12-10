@@ -52,6 +52,7 @@ import { parseCoordinateInput, parseIntegerInput } from "../src/settings-values"
 import { CALENDAR_RULE_DEFAULTS, setRuleToggle } from "../src/event-rules";
 import { specialDayNoticeKey } from "../src/hijri-reminders";
 import { resolveCalendarView } from "../src/calendar-fallback";
+import { fetchJson, HTTP_RETRY_DELAY_MS } from "../src/http";
 
 describe("clock and countdown math", () => {
   it("validates 24-hour times", () => {
@@ -893,5 +894,104 @@ describe("calendar month fallback", () => {
 
   it("leaves Gregorian mode unchanged", () => {
     assert.deepEqual(resolveCalendarView("gregorian", 0, 0, today), { mode: "gregorian", year: 2026, month: 12, fellBack: false });
+  });
+});
+
+describe("prayer service retries", () => {
+  const noSleep = async (): Promise<void> => {};
+
+  it("retries a transient 503 and returns the payload", async () => {
+    const statuses = [503, 200];
+    let calls = 0;
+    const payload = await fetchJson<{ code: number }>(
+      async () => {
+        const status = statuses[calls];
+        calls++;
+        return { status, json: status === 200 ? { code: 200 } : undefined };
+      },
+      "https://example.test/time",
+      "Prayer service",
+      { sleep: noSleep },
+    );
+    assert.equal(calls, 2);
+    assert.deepEqual(payload, { code: 200 });
+  });
+
+  it("gives up after three attempts and names the service and status", async () => {
+    let calls = 0;
+    await assert.rejects(
+      () => fetchJson(
+        async () => {
+          calls++;
+          return { status: 503, json: undefined };
+        },
+        "https://example.test/time",
+        "Prayer service",
+        { sleep: noSleep },
+      ),
+      /Prayer service is temporarily unavailable \(HTTP 503\); tried 3 times\./,
+    );
+    assert.equal(calls, 3);
+  });
+
+  it("does not repeat a request the service rejected outright", async () => {
+    let calls = 0;
+    await assert.rejects(
+      () => fetchJson(
+        async () => {
+          calls++;
+          return { status: 404, json: undefined };
+        },
+        "https://example.test/time",
+        "Prayer service",
+        { sleep: noSleep },
+      ),
+      /Prayer service rejected the request \(HTTP 404\)\./,
+    );
+    assert.equal(calls, 1);
+  });
+
+  it("retries a network error and then succeeds", async () => {
+    let calls = 0;
+    const payload = await fetchJson<{ code: number }>(
+      async () => {
+        calls++;
+        if (calls === 1) throw new Error("net::ERR_CONNECTION_RESET");
+        return { status: 200, json: { code: 200 } };
+      },
+      "https://example.test/time",
+      "Prayer service",
+      { sleep: noSleep },
+    );
+    assert.equal(calls, 2);
+    assert.equal(payload.code, 200);
+  });
+
+  it("backs off between attempts instead of hammering the service", async () => {
+    const waits: number[] = [];
+    await assert.rejects(() => fetchJson(
+      async () => ({ status: 502, json: undefined }),
+      "https://example.test/time",
+      "Prayer service",
+      { sleep: async (ms: number) => { waits.push(ms); } },
+    ));
+    assert.deepEqual(waits, [HTTP_RETRY_DELAY_MS, HTTP_RETRY_DELAY_MS * 2]);
+  });
+
+  it("treats an empty successful body as a retryable failure", async () => {
+    let calls = 0;
+    await assert.rejects(
+      () => fetchJson(
+        async () => {
+          calls++;
+          return { status: 200, json: undefined };
+        },
+        "https://example.test/time",
+        "Prayer service",
+        { sleep: noSleep },
+      ),
+      /empty response/,
+    );
+    assert.equal(calls, 3);
   });
 });
