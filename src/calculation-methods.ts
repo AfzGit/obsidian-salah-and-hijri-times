@@ -1,4 +1,3 @@
-/** Aladhan calculation method IDs and the prayer-angle/minute rules they represent. */
 export const CALCULATION_METHODS: Array<{ id: number; label: string }> = [
   { id: 0, label: "Shia Ithna-Ashari / Ja'fari — Fajr 16°, Maghrib 4°, Isha 14°" },
   { id: 1, label: "University of Islamic Sciences, Karachi — Fajr 18°, Isha 18°" },

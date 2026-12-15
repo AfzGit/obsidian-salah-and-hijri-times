@@ -1,40 +1,87 @@
-type FormatterKind = "date" | "minutes" | "full";
-
-const FORMATTER_LIMIT = 8;
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
-/**
- * Cache `Intl.DateTimeFormat` instances by timezone and shape.
- *
- * Countdowns and notifications format the location clock every minute. Building
- * a formatter for each event was measurable on mobile; the plugin only ever
- * deals with a handful of timezones, so a tiny bounded cache is enough.
- */
-function formatterFor(kind: FormatterKind, timeZone: string): Intl.DateTimeFormat {
-  const key = `${kind}|${timeZone}`;
-  const cached = formatters.get(key);
+function formatterFor(timeZone: string): Intl.DateTimeFormat {
+  const cached = formatters.get(timeZone);
   if (cached) return cached;
-  const options: Intl.DateTimeFormatOptions = kind === "date"
-    ? { timeZone, day: "2-digit", month: "2-digit", year: "numeric" }
-    : kind === "minutes"
-      ? { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
-      : {
-        timeZone,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hourCycle: "h23",
-      };
-  const formatter = new Intl.DateTimeFormat("en-GB", options);
-  formatters.set(key, formatter);
-  if (formatters.size > FORMATTER_LIMIT) {
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  formatters.set(timeZone, formatter);
+  if (formatters.size > 8) {
     const oldest = formatters.keys().next();
     if (!oldest.done) formatters.delete(oldest.value);
   }
   return formatter;
+}
+
+export interface LocationDateParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+const offsetCache = new Map<string, { offsetMs: number; stable: boolean }>();
+
+function partsFromIntl(date: Date, timeZone: string): LocationDateParts | null {
+  try {
+    const parts = formatterFor(timeZone).formatToParts(date);
+    let year = 0;
+    let month = 0;
+    let day = 0;
+    let hour = 0;
+    let minute = 0;
+    let second = 0;
+    let found = 0;
+    for (const part of parts) {
+      switch (part.type) {
+        case "year": year = Number(part.value); found |= 1; break;
+        case "month": month = Number(part.value); found |= 2; break;
+        case "day": day = Number(part.value); found |= 4; break;
+        case "hour": hour = Number(part.value); found |= 8; break;
+        case "minute": minute = Number(part.value); found |= 16; break;
+        case "second": second = Number(part.value); found |= 32; break;
+      }
+    }
+    if (found === 63 && [year, month, day, hour, minute, second].every(Number.isInteger)) {
+      return { year, month, day, hour, minute, second };
+    }
+  } catch { /* An unavailable or invalid timezone falls back to the device clock. */ }
+  return null;
+}
+
+function offsetAt(date: Date, timeZone: string): number | null {
+  const parts = partsFromIntl(date, timeZone);
+  if (!parts) return null;
+  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  return asUtc - Math.floor(date.getTime() / 1000) * 1000;
+}
+
+function offsetEntryFor(date: Date, timeZone: string): { offsetMs: number; stable: boolean } | null {
+  const dayStart = Math.floor(date.getTime() / 86_400_000) * 86_400_000;
+  const key = `${timeZone}|${dayStart}`;
+  const cached = offsetCache.get(key);
+  if (cached) return cached;
+  const startOffset = offsetAt(new Date(dayStart), timeZone);
+  if (startOffset === null) return null;
+  const endOffset = offsetAt(new Date(dayStart + 50 * 3_600_000), timeZone);
+  if (endOffset === null) return null;
+  const entry = { offsetMs: startOffset, stable: startOffset === endOffset };
+  offsetCache.set(key, entry);
+  if (offsetCache.size > 16) {
+    const oldest = offsetCache.keys().next();
+    if (!oldest.done) offsetCache.delete(oldest.value);
+  }
+  return entry;
 }
 
 /** Pick the service adjustment for a Hijri date without assuming month lengths locally. */
@@ -54,60 +101,25 @@ export function hijriAdjustmentForNow(
   return currentMinutes >= maghribMinutes ? configuredOffset + 1 : configuredOffset;
 }
 
-/** Read the current wall-clock minute in a target location, falling back to the device zone. */
-export function minutesAtLocation(date: Date, timeZone?: string): number {
-  if (timeZone) {
-    try {
-      const parts = formatterFor("minutes", timeZone).formatToParts(date);
-      const hour = Number(parts.find(part => part.type === "hour")?.value);
-      const minute = Number(parts.find(part => part.type === "minute")?.value);
-      if (Number.isInteger(hour) && hour >= 0 && hour < 24 && Number.isInteger(minute) && minute >= 0 && minute < 60) return hour * 60 + minute;
-    } catch { /* An unavailable or invalid timezone falls back to the device clock. */ }
-  }
-  return date.getHours() * 60 + date.getMinutes();
-}
-
-/** Format a Gregorian request date using the target location's calendar day. */
-export function dateAtLocation(date: Date, timeZone?: string): string {
-  if (timeZone) {
-    try {
-      const parts = formatterFor("date", timeZone).formatToParts(date);
-      const get = (type: string) => parts.find(part => part.type === type)?.value;
-      const day = get("day");
-      const month = get("month");
-      const year = get("year");
-      if (day && month && year) return `${Number(day)}-${Number(month)}-${year}`;
-    } catch { /* An unavailable or invalid timezone falls back to the device calendar. */ }
-  }
-  return `${date.getDate()}-${date.getMonth() + 1}-${date.getFullYear()}`;
-}
-
 /** Location wall-clock components, including seconds, for exact instant conversion. */
-export interface LocationDateParts {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-}
-
-/** Read the wall-clock components at a location, falling back to the device clock. */
 export function locationDateParts(date: Date, timeZone?: string): LocationDateParts {
   if (timeZone) {
-    try {
-      const parts = formatterFor("full", timeZone).formatToParts(date);
-      const get = (type: string): number => Number(parts.find(part => part.type === type)?.value);
-      const year = get("year");
-      const month = get("month");
-      const day = get("day");
-      const hour = get("hour");
-      const minute = get("minute");
-      const second = get("second");
-      if ([year, month, day, hour, minute, second].every(Number.isInteger)) {
-        return { year, month, day, hour, minute, second };
-      }
-    } catch { /* An unavailable or invalid timezone falls back to the device clock. */ }
+    const entry = offsetEntryFor(date, timeZone);
+    if (entry?.stable) {
+      const local = new Date(date.getTime() + entry.offsetMs);
+      return {
+        year: local.getUTCFullYear(),
+        month: local.getUTCMonth() + 1,
+        day: local.getUTCDate(),
+        hour: local.getUTCHours(),
+        minute: local.getUTCMinutes(),
+        second: local.getUTCSeconds(),
+      };
+    }
+    if (entry) {
+      const exact = partsFromIntl(date, timeZone);
+      if (exact) return exact;
+    }
   }
   return {
     year: date.getFullYear(),
@@ -119,15 +131,23 @@ export function locationDateParts(date: Date, timeZone?: string): LocationDatePa
   };
 }
 
+/** Read the current wall-clock minute in a target location, falling back to the device zone. */
+export function minutesAtLocation(date: Date, timeZone?: string): number {
+  const parts = locationDateParts(date, timeZone);
+  return parts.hour * 60 + parts.minute;
+}
+
+/** Format a Gregorian request date using the target location's calendar day. */
+export function dateAtLocation(date: Date, timeZone?: string): string {
+  const parts = locationDateParts(date, timeZone);
+  return `${parts.day}-${parts.month}-${parts.year}`;
+}
+
 /** Current UTC offset (milliseconds) for an instant in a location's timezone. */
 function timeZoneOffsetMs(date: Date, timeZone: string): number | null {
-  try {
-    const parts = locationDateParts(date, timeZone);
-    const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
-    return asUtc - Math.floor(date.getTime() / 1000) * 1000;
-  } catch {
-    return null;
-  }
+  const entry = offsetEntryFor(date, timeZone);
+  if (entry?.stable) return entry.offsetMs;
+  return offsetAt(date, timeZone);
 }
 
 /**
@@ -158,6 +178,11 @@ export function zonedDateTimeToInstant(
   return instant;
 }
 
+/** UTC offset in milliseconds at a location, or null when the timezone is invalid. */
+export function locationOffsetMs(date: Date, timeZone: string): number | null {
+  return timeZoneOffsetMs(date, timeZone);
+}
+
 /** `Y-MM-DD` date key in a location's timezone, for notification deduplication. */
 export function locationDateKey(date: Date, timeZone?: string): string {
   const parts = locationDateParts(date, timeZone);
@@ -166,10 +191,6 @@ export function locationDateKey(date: Date, timeZone?: string): string {
 
 /**
  * Shift a location-local Gregorian API date by whole days without month-length assumptions.
- *
- * Output is always `DD-MM-YYYY` with zero padding, which is what the AlAdhan
- * paths accept. Inputs may be padded or unpadded; calendar comparisons must use
- * numeric components (`sameCalendarDate()` in `calendar.ts`) rather than strings.
  */
 export function shiftGregorianDate(value: string, offset: number): string {
   const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(value);

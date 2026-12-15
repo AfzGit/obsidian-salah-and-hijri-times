@@ -1,8 +1,6 @@
-/** Validation for the persisted startup schedule. */
 import { dateAtLocation } from "./hijri-date";
 import type { CachedSchedule, Coordinates, Schedule } from "./types";
 
-/** Maximum age of a cached schedule. The local-date check is the primary guard. */
 export const MAX_CACHED_SCHEDULE_AGE_MS = 36 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
@@ -10,7 +8,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/** Structural check for a persisted schedule, tolerant of extra legacy fields. */
 export function isValidSchedule(value: unknown): value is Schedule {
   if (!isRecord(value)) return false;
   if (!Array.isArray(value.prayers) || value.prayers.length === 0) return false;
@@ -29,7 +26,7 @@ export function isValidSchedule(value: unknown): value is Schedule {
 export interface CachedScheduleContext {
   coordinates: Coordinates | null;
   calculationMethod: number;
-  /** Missing/0 means no high-latitude adjustment. */
+
   latitudeAdjustmentMethod?: number;
   now?: Date;
 }
@@ -38,10 +35,6 @@ function sameCoordinates(left: Coordinates, right: Coordinates): boolean {
   return Math.abs(left.latitude - right.latitude) < 1e-6 && Math.abs(left.longitude - right.longitude) < 1e-6;
 }
 
-/**
- * Return the cached schedule when it belongs to the current location, method,
- * and location-local day. Anything missing, malformed, or expired is rejected.
- */
 export function usableCachedSchedule(value: unknown, context: CachedScheduleContext): CachedSchedule | null {
   if (!isRecord(value)) return null;
   if (!context.coordinates) return null;

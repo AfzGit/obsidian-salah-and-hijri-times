@@ -1,18 +1,3 @@
-/**
- * Obsidian entry point for Salah and Hijri Times.
- *
- * `DEFAULTS` is merged shallowly with saved data. Nested objects (Iqama rules,
- * prayer offsets, notification rules) are merged explicitly in `onload()`.
- * Any new nested setting must be given the same treatment.
- *
- * The status-bar context menu and the command palette share command IDs, so
- * menu actions must never call a UI method directly. Add a command first and
- * then delegate to it, keeping shortcuts, menus, and the palette in sync.
- *
- * The time picker's row geometry lives in `src/time-wheel.ts` and is mirrored
- * by CSS variables in `styles.css`. Keep both sides in sync; otherwise the
- * wheel can rest between rows.
- */
 import {
   App,
   ButtonComponent,
@@ -42,9 +27,9 @@ import { validCoordinates } from "./src/coordinates";
 import { detectLocation } from "./src/location";
 import { LocationSearchModal } from "./src/location-picker";
 import { loadSchedule } from "./src/prayer-times";
-import { buildConfiguredEvents } from "./src/schedule-events";
+import { buildConfiguredEvents, buildFallbackEvents, iqamaEventName, prayerDisplayName } from "./src/schedule-events";
 import { renderStatusTemplate } from "./src/status-template";
-import { formatClock, nextEvent, nextOccurrenceInstant, parseTime } from "./src/time";
+import { createNextOccurrenceResolver, formatClockText, nextEvent, parseTime } from "./src/time";
 import { addButtonIcon, addInlineIcon, createIconHeading } from "./src/ui-icons";
 import { jumuahRuleForSelection, jumuahRuleSelection } from "./src/jumuah";
 import { CoalescedWriter } from "./src/persistence";
@@ -72,10 +57,6 @@ import {
   timeWheelScrollTop,
 } from "./src/time-wheel";
 
-/**
- * The command registry is available at runtime but is not part of the public
- * Obsidian typings. Declaring the small surface we use keeps the call typed.
- */
 declare module "obsidian" {
   interface App {
     commands: { executeCommandById(id: string): boolean };
@@ -102,14 +83,6 @@ const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string; icon: IconName }>
   { id: "other", label: "Other", icon: "settings-2" },
 ];
 
-/**
- * Persisted settings defaults.
- *
- * NOTE: `loadData()` results are merged into this object shallowly, so every
- * nested object listed here is also merged field-by-field in `onload()`.
- * Adding a new nested setting requires touching both places; otherwise saved
- * data can end up with a partially populated object.
- */
 const DEFAULT_SPECIAL_EVENTS: Record<string, boolean> = {};
 for (const option of SPECIAL_HIGHLIGHT_OPTIONS) {
   DEFAULT_SPECIAL_EVENTS[option.id] = true;
@@ -170,22 +143,6 @@ const DEFAULTS: Settings = {
   cachedSchedule: null,
 };
 
-/**
- * Display and persisted-name helpers.
- *
- * "Tahajjud" is the plugin's internal name for the Last Third window and
- * "Sunrise" doubles as the Duha prayer. Those aliases are used in every place
- * that shows a name to the user; keep them here so the status bar, schedule,
- * notifications, and Iqama editor never drift apart.
- */
-function prayerDisplayName(prayer: string): string {
-  return prayer === "Tahajjud" ? "Last Third" : prayer;
-}
-
-function iqamaEventName(prayer: string): string {
-  return prayer === "Sunrise" ? "Duha prayer" : prayer === "Tahajjud" ? "Tahajjud Qiyam" : prayer + " Iqama";
-}
-
 function addIqamaRuleOptions(dropdown: DropdownComponent, prayer: string): DropdownComponent {
   dropdown.addOption("disabled", "Disabled").addOption("fixed", "Fixed time");
   if (prayer === "Tahajjud") {
@@ -196,15 +153,6 @@ function addIqamaRuleOptions(dropdown: DropdownComponent, prayer: string): Dropd
   return dropdown;
 }
 
-/**
- * Iqama dropdown conversion helpers.
- *
- * The dropdown uses UI-only pseudo-values ("offset-last-third", "offset-fajr")
- * because a persisted `IqamaRule` only stores `{ mode: "offset", from?: ... }`.
- * Never write a pseudo-value to settings: `iqamaRuleSelection` converts persisted
- * rules to dropdown IDs and `iqamaRuleForSelection` converts them back. The
- * existing minute value/`from` base is preserved when switching offset target.
- */
 function iqamaRuleSelection(prayer: string, rule: IqamaRule): string {
   if (rule.mode !== "offset") return rule.mode;
   if (prayer === "Tahajjud") return rule.from === "Fajr" ? "offset-fajr" : "offset-last-third";
@@ -223,16 +171,11 @@ function iqamaRuleForSelection(prayer: string, selection: string, current: Iqama
   return { mode: "disabled" };
 }
 
-/** Render a schedule row for the status-bar tooltip and schedule modal. */
-function displayClock(time: string, use24Hour: boolean): string {
-  const minutes = parseTime(time);
-  return minutes === null ? time : formatClock(minutes, use24Hour);
-}
+const displayClock = formatClockText;
 
 function scheduleLines(schedule: Schedule, events: TimelineEvent[], settings: Settings): string[] {
   const use24Hour = settings.use24HourTime;
-  // The configured event list already contains Friday's resolved Khutbah and
-  // Jumu'ah Iqama, so reuse them instead of resolving the rules again here.
+
   const khutbahEvent = events.find((event) => event.kind !== "custom" && event.name === "Khutbah");
   const jumuahIqamaEvent = events.find((event) => event.kind !== "custom" && event.name === "Jumu'ah Iqama");
   const hasJumuah = schedule.weekday === 5 && settings.jumuah.enabled && Boolean(khutbahEvent || jumuahIqamaEvent);
@@ -255,42 +198,6 @@ function eventNotificationKey(event: Pick<TimelineEvent, "kind" | "name">): stri
   return event.kind + "|" + event.name;
 }
 
-function configuredFallbackEvents(settings: Settings): TimelineEvent[] {
-  const events: TimelineEvent[] = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha", "Midnight", "Tahajjud"].map((name): TimelineEvent => ({
-    name: prayerDisplayName(name),
-    time: "00:00",
-    kind: "prayer",
-  }));
-  for (const [name, rule] of Object.entries(settings.iqama)) {
-    if (rule.mode !== "disabled") {
-      events.push({ name: iqamaEventName(name), time: rule.mode === "fixed" ? rule.time : "00:00", kind: "iqama" });
-    }
-  }
-  if (settings.jumuah?.enabled) {
-    if (settings.jumuah.khutbah.mode !== "disabled") {
-      events.push({ name: "Khutbah", time: settings.jumuah.khutbah.mode === "fixed" ? settings.jumuah.khutbah.time : "00:00", kind: "prayer" });
-    }
-    if (settings.jumuah.iqama.mode !== "disabled") {
-      events.push({ name: "Jumu'ah Iqama", time: settings.jumuah.iqama.mode === "fixed" ? settings.jumuah.iqama.time : "00:00", kind: "iqama" });
-    }
-  }
-  events.push(...settings.customTimes.map((time): TimelineEvent => ({ name: time.name, time: time.time, kind: "custom" })));
-  return events;
-}
-
-/**
- * Main plugin controller.
- *
- * Lifecycle notes:
- * - `onload()` only registers commands/UI; network work is deferred until
- *   `workspace.onLayoutReady()`.
- * - Countdown rendering is aligned to wall-clock minute boundaries by `tick()`,
- *   while schedule refreshes use a separate interval that is re-armed after each
- *   successful fetch. Do not merge the two timers: notifications must fire on
- *   the minute even when a refresh fails.
- * - `refreshSchedule()` uses a monotonic sequence number so a slow older request
- *   cannot overwrite a newer user-triggered result.
- */
 export default class SalahPlugin extends Plugin {
   settings: Settings = DEFAULTS;
   schedule: Schedule | null = null;
@@ -311,7 +218,6 @@ export default class SalahPlugin extends Plugin {
   private unloaded = false;
   private dayRefreshKey = "";
 
-  /** Register commands and UI, then defer the first network work until layout is ready. */
   async onload(): Promise<void> {
     const saved = (await this.loadData()) as Partial<Settings> | null;
     this.settings = { ...DEFAULTS, ...(saved ?? {}) };
@@ -339,8 +245,7 @@ export default class SalahPlugin extends Plugin {
       ...DEFAULTS.calendarHighlights.colors,
       ...(this.settings.calendarHighlights.colors ?? {}),
     };
-    // The old release exposed a single "Start of a holy month" toggle. Carry
-    // its on/off state and colour into the four per-month entries.
+
     const legacySpecialEvents = saved?.calendarHighlights?.specialEvents;
     const legacyColors = saved?.calendarHighlights?.colors;
     const legacyHolyMonthEnabled = legacySpecialEvents?.["holy-month"];
@@ -362,9 +267,6 @@ export default class SalahPlugin extends Plugin {
     this.settings.notifiedTimeKeys = [...(this.settings.notifiedTimeKeys ?? [])];
     this.settings.eventNotifications = { ...(this.settings.eventNotifications ?? {}) };
 
-    // Coalesce rapid text/slider changes and serialize writes so an older save
-    // can never finish after a newer one. The writer reads live state at write
-    // time, so the most recent settings always win.
     this.settingsWriter = new CoalescedWriter<Settings>({
       save: value => this.saveData(value),
       read: () => this.settings,
@@ -377,17 +279,12 @@ export default class SalahPlugin extends Plugin {
 
     this.statusBar = this.addStatusBarItem();
     this.statusBar.addClass("salah-hijri-status");
-    // Obsidian's `onClickEvent()` binds BOTH "click" and "auxclick". A right
-    // click is an auxclick, so without the button guard it would open the
-    // schedule modal before "contextmenu" fires, hiding the status bar and
-    // making the context menu appear not to work.
+
     this.statusBar.onClickEvent((event) => {
       if (event.button !== 0) return;
       this.openSchedule();
     });
-    // Right-click exposes the same actions as the command palette. Using the
-    // command registry (rather than calling methods) keeps hotkeys, menus, and
-    // the palette on one code path.
+
     this.registerDomEvent(this.statusBar, "contextmenu", (event) => {
       event.preventDefault();
       this.openStatusBarMenu(event);
@@ -429,7 +326,6 @@ export default class SalahPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => void this.initialize());
   }
 
-  /** Release timers and audio state when the plugin is disabled or reloaded. */
   onunload(): void {
     this.unloaded = true;
     window.clearTimeout(this.minuteTimer);
@@ -445,7 +341,6 @@ export default class SalahPlugin extends Plugin {
     if (this.notificationAudioContext) void this.notificationAudioContext.close();
   }
 
-  /** Detect location only when none is saved; otherwise restore the cache and refresh. */
   async initialize(): Promise<void> {
     if (!this.settings.coordinates) {
       await this.detectAgain();
@@ -455,13 +350,6 @@ export default class SalahPlugin extends Plugin {
     await this.refreshSchedule();
   }
 
-  /**
-   * Show the last successful schedule immediately, before the network request.
-   *
-   * The cache is only accepted for the same location, calculation method, and
-   * location-local day. Restoring it does not reset notification history, so a
-   * loop through `tick()` cannot duplicate notices that already fired.
-   */
   private restoreCachedSchedule(): boolean {
     const cached = usableCachedSchedule(this.settings.cachedSchedule, {
       coordinates: this.settings.coordinates,
@@ -486,8 +374,7 @@ export default class SalahPlugin extends Plugin {
     const requestId = ++this.locationRequestId;
     try {
       const result = await detectLocation(announceSuccess);
-      // A manual location chosen while the lookup was pending wins, and a
-      // disabled plugin must not write settings after unload.
+
       if (this.unloaded || requestId !== this.locationRequestId) return;
       this.cancelQueuedRefresh();
       this.settings.coordinates = result.coordinates;
@@ -498,8 +385,7 @@ export default class SalahPlugin extends Plugin {
       await this.refreshSchedule();
     } catch (error) {
       console.warn("Salah & Hijri Times location lookup failed.", error);
-      // Without a location there is no schedule; show the setup hint instead of
-      // leaving an empty status bar item.
+
       this.renderStatus();
     } finally {
       this.loadingLocation = false;
@@ -543,7 +429,7 @@ export default class SalahPlugin extends Plugin {
       new Notice("Coordinates must be latitude −90 to 90 and longitude −180 to 180.", 10_000);
       return;
     }
-    // Supersede any in-flight IP lookup and cancel a refresh queued by a text edit.
+
     this.locationRequestId++;
     this.cancelQueuedRefresh();
     this.settings.coordinates = coordinates;
@@ -559,7 +445,6 @@ export default class SalahPlugin extends Plugin {
     if (this.statusBar) this.statusBar.toggleClass("salah-status-hidden", !this.settings.statusBarVisible);
   }
 
-  /** Flush settings without letting a disk error break the UI or a refresh. */
   private async flushSettings(): Promise<void> {
     try {
       await this.settingsWriter.flush();
@@ -568,7 +453,6 @@ export default class SalahPlugin extends Plugin {
     }
   }
 
-  /** Persist immediately (discrete controls such as toggles and dropdowns). */
   async persistSettings(): Promise<void> {
     this.settingsRevision++;
     await this.flushSettings();
@@ -576,7 +460,6 @@ export default class SalahPlugin extends Plugin {
     this.renderStatus();
   }
 
-  /** Persist immediately, then fetch a new schedule (discrete controls). */
   async saveAndRefresh(): Promise<void> {
     this.cancelQueuedRefresh();
     this.settingsRevision++;
@@ -585,23 +468,15 @@ export default class SalahPlugin extends Plugin {
     await this.refreshSchedule();
   }
 
-  /**
-   * Debounce a settings change.
-   *
-   * Text fields, sliders, and colour pickers call this instead of saving on
-   * every event. `refresh` adds a separate debounced schedule refresh, so
-   * several offset edits produce one request after typing stops.
-   */
   queueSettingsChange(refresh = false): void {
     this.settingsRevision++;
     this.settingsWriter.schedule();
     if (!refresh) {
-      // Template, threshold, and colour edits are visible immediately.
+
       this.renderStatus();
       return;
     }
-    // A pending fetch may not finish before the app closes; never restore a
-    // schedule that predates these settings on the next startup.
+
     this.settings.cachedSchedule = null;
     window.clearTimeout(this.refreshDebounceTimer);
     this.refreshDebounceTimer = window.setTimeout(() => {
@@ -610,21 +485,12 @@ export default class SalahPlugin extends Plugin {
     }, 450);
   }
 
-  /** Cancel a debounced refresh when an immediate refresh replaces it. */
   private cancelQueuedRefresh(): void {
     if (!this.refreshDebounceTimer) return;
     window.clearTimeout(this.refreshDebounceTimer);
     this.refreshDebounceTimer = 0;
   }
 
-  /**
-   * Refresh once when the location's calendar day moves past the loaded schedule.
-   *
-   * The background timer only runs every `refreshMinutes`, so without this the
-   * status bar and Hijri date can stay on yesterday for up to half an hour after
-   * midnight. Mark the day before fetching so an offline failure retries with the
-   * normal timer instead of every minute.
-   */
   private refreshIfDayChanged(): void {
     const schedule = this.schedule;
     if (!schedule || this.unloaded) return;
@@ -636,7 +502,6 @@ export default class SalahPlugin extends Plugin {
     void this.refreshSchedule(false);
   }
 
-  /** Re-arm the independent background refresh timer after success or failure. */
   private armRefreshTimer(): void {
     window.clearInterval(this.refreshTimer);
     this.refreshTimer = window.setInterval(
@@ -645,13 +510,6 @@ export default class SalahPlugin extends Plugin {
     );
   }
 
-  /**
-   * Fetch the current schedule and re-arm the independent slower refresh timer.
-   *
-   * The timer is armed in both success and failure paths so an offline startup
-   * retries automatically. Failures notify once per outage; recovery notifies
-   * once unless the caller is an explicit manual refresh with its own notice.
-   */
   async refreshSchedule(announceRecovery = true): Promise<boolean> {
     const coordinates = this.settings.coordinates;
     if (!coordinates) return false;
@@ -698,15 +556,6 @@ export default class SalahPlugin extends Plugin {
     }
   }
 
-  /**
-   * Retry a failed refresh after a short delay.
-   *
-   * The normal timer waits `refreshMinutes` (often 30), which is far too long
-   * after a transient service error, and the service's outages last longer than
-   * the in-request retries. Re-arming every 30 seconds is still gentle and
-   * recovers the times without the user doing anything. Only one retry is
-   * queued at a time; a successful refresh has already cleared it.
-   */
   private scheduleRetryAfterFailure(): void {
     if (this.unloaded || this.refreshRetryTimer) return;
     this.refreshRetryTimer = window.setTimeout(() => {
@@ -715,7 +564,6 @@ export default class SalahPlugin extends Plugin {
     }, 30_000);
   }
 
-  /** Align countdown updates to minute boundaries and check due notifications. */
   tick(): void {
     if (this.unloaded) return;
     this.refreshIfDayChanged();
@@ -726,7 +574,6 @@ export default class SalahPlugin extends Plugin {
     this.minuteTimer = window.setTimeout(() => this.tick(), 60_000 - Date.now() % 60_000 + 50);
   }
 
-  /** Deduplicate reached-time and advance notices across repeated ticks and reloads. */
   checkNotifications(): void {
     if (!this.schedule || !this.settings.notificationsEnabled) return;
     const now = new Date();
@@ -738,6 +585,7 @@ export default class SalahPlugin extends Plugin {
     const remember = (key: string, message: string): void => {
       ledger.remember(key, message);
     };
+    const resolveNext = createNextOccurrenceResolver(now, timeZone);
     for (const event of events) {
       const eventMinute = parseTime(event.time);
       if (eventMinute === null) continue;
@@ -751,8 +599,8 @@ export default class SalahPlugin extends Plugin {
         );
       }
       if (rule.advance && lead > 0) {
-        // Only resolve the next instant when an advance notice can actually fire.
-        const target = nextOccurrenceInstant(eventMinute, now, timeZone);
+
+        const target = resolveNext(eventMinute);
         if (Math.ceil((target.getTime() - now.getTime()) / 60_000) === lead) {
           remember(
             locationDateKey(target, timeZone) + "|before-" + lead + "|" + event.kind + "|" + event.name + "|" + event.time,
@@ -769,7 +617,6 @@ export default class SalahPlugin extends Plugin {
     if (this.settings.notificationSound) this.playNotificationSound();
   }
 
-  /** Add one notice per enabled Islamic-calendar event on its scheduled day. */
   private collectSpecialDayMessages(remember: (key: string, message: string) => void): void {
     if (!this.schedule) return;
     const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(this.schedule.hijriNumeric);
@@ -781,8 +628,7 @@ export default class SalahPlugin extends Plugin {
       if (!shouldNotifySpecialDay(definition, day)) continue;
       const rule = this.settings.eventNotifications["calendar|" + definition.id] ?? { reached: true, advance: false };
       if (!rule.reached) continue;
-      // Key by Hijri day: the schedule can still hold yesterday's date just
-      // after midnight, and a Gregorian-date key would repeat the notice.
+
       const key = specialDayNoticeKey(this.schedule.hijriNumeric, definition.id);
       if (!key) continue;
       remember(
@@ -792,11 +638,6 @@ export default class SalahPlugin extends Plugin {
     }
   }
 
-  /**
-   * Ask once per Hijri month, after 03:00, whether the offset matches the local
-   * moon sighting. The month key is saved before the notice opens so a reload or
-   * a dismissed notice cannot produce a second prompt.
-   */
   private checkHijriMonthReminder(): void {
     if (!this.schedule) return;
     const key = shouldShowHijriMonthReminder(
@@ -811,17 +652,14 @@ export default class SalahPlugin extends Plugin {
     this.showHijriMonthReminder();
   }
 
-  /** Persistent notice with acknowledgement, update-now, and opt-out actions. */
   private showHijriMonthReminder(): void {
-    // Kept in three literals to preserve the supplied capitalization while the
-    // sentence-case checker treats each fragment as a sentence start.
+
     const reminderMessage =
       "New Hijri " +
       "Month has started. Did you update the Hijri " +
       "Offset according to the local moon sighting?";
     const notice = new Notice(reminderMessage, 0);
-    // `messageEl` needs Obsidian 1.8.7; fall back to `noticeEl` so the plugin
-    // keeps its 1.5.0 minimum. The cast avoids deprecation and version checks.
+
     const legacy = notice as unknown as { messageEl?: HTMLElement; noticeEl: HTMLElement };
     const noticeContent = legacy.messageEl ?? legacy.noticeEl;
     noticeContent.addClass("salah-month-reminder");
@@ -841,7 +679,6 @@ export default class SalahPlugin extends Plugin {
     });
   }
 
-  /** Reuse one lightweight AudioContext so a user gesture can unlock mobile audio. */
   playNotificationSound(): void {
     if (this.settings.notificationVolume <= 0) return;
     try {
@@ -881,7 +718,6 @@ export default class SalahPlugin extends Plugin {
     }
   }
 
-  /** Reuse one event list per schedule object and settings revision. */
   private getConfiguredEvents(): TimelineEvent[] {
     if (!this.schedule) return [];
     const cached = this.eventsCache;
@@ -891,25 +727,25 @@ export default class SalahPlugin extends Plugin {
     return events;
   }
 
-  /** Render the template and hover schedule from one current schedule snapshot. */
+  private showStatusMessage(message: string): void {
+    if (!this.statusBar) return;
+    this.statusBar.setText(message);
+    if (this.lastStatusTooltip) {
+      this.statusBar.title = "";
+      this.lastStatusTooltip = "";
+    }
+  }
+
   renderStatus(): void {
     if (!this.statusBar) return;
     if (!this.schedule) {
-      this.statusBar.setText("Salah: set location");
-      if (this.lastStatusTooltip) {
-        this.statusBar.title = "";
-        this.lastStatusTooltip = "";
-      }
+      this.showStatusMessage("Salah: set location");
       return;
     }
     const events = this.getConfiguredEvents();
     const next = nextEvent(events, new Date(), this.schedule.timezone);
     if (!next) {
-      this.statusBar.setText("Salah: no upcoming time");
-      if (this.lastStatusTooltip) {
-        this.statusBar.title = "";
-        this.lastStatusTooltip = "";
-      }
+      this.showStatusMessage("Salah: no upcoming time");
       return;
     }
     const template = this.settings.statusTemplate || DEFAULTS.statusTemplate;
@@ -925,12 +761,6 @@ export default class SalahPlugin extends Plugin {
     }
   }
 
-  /**
-   * Execute one of this plugin's commands by short ID.
-   *
-   * Menus and modal action buttons use this so they always go through the
-   * command registry, matching the command palette and user hotkeys.
-   */
   executeCommand(commandId: string): boolean {
     const fullId = this.manifest.id + ":" + commandId;
     if (this.app.commands.executeCommandById(fullId)) return true;
@@ -938,14 +768,6 @@ export default class SalahPlugin extends Plugin {
     return false;
   }
 
-  /**
-   * Show actions for the status-bar countdown.
-   *
-   * Every item delegates to a registered command ID (`<plugin-id>:<command-id>`)
-   * instead of calling a modal directly. That is intentional: user-defined
-   * hotkeys and the command palette already target those IDs, so the menu stays
-   * consistent and new commands automatically have one canonical entry point.
-   */
   openStatusBarMenu(event: MouseEvent): void {
     const menu = new Menu();
     menu.addItem((item) => item.setTitle("Update Iqama times").setIcon("clock").onClick(() => this.executeCommand("edit-iqama-times")));
@@ -964,10 +786,6 @@ export default class SalahPlugin extends Plugin {
   }
 }
 
-/**
- * Daily schedule modal opened by left-clicking the status bar or by the
- * "Display prayer times" command/menu item.
- */
 class ScheduleModal extends Modal {
   constructor(
     app: App,
@@ -982,10 +800,7 @@ class ScheduleModal extends Modal {
   onOpen(): void {
     this.contentEl.addClass("salah-schedule-modal");
     createIconHeading(this.contentEl, "clock", "Prayer times");
-    // A real table (not per-row grids) keeps the Iqama brackets aligned: the
-    // prayer-time column is right-aligned, so short times like "4:59 am" and
-    // long ones like "12:00 pm" end at the same x position. Grid rows sized to
-    // their own content cannot do that because each row is an independent grid.
+
     const table = this.contentEl.createEl("table", { cls: "salah-schedule-table" });
     const body = table.createEl("tbody");
     const use24Hour = this.settings.use24HourTime;
@@ -1008,7 +823,6 @@ class ScheduleModal extends Modal {
         text: "[" + (iqama ? displayClock(iqama.time, use24Hour) : "—") + "]",
       });
 
-      // Keep Dhuhr visible and add a separate orange Jumu'ah row after it.
       if (prayer.name === "Dhuhr" && hasJumuah) {
         const jumuahRow = body.createEl("tr", { cls: "salah-schedule-row salah-schedule-jumuah" });
         const jumuahLabel = jumuahRow.createEl("th", { cls: "salah-schedule-name", text: "Jumu'ah" });
@@ -1032,24 +846,15 @@ class ScheduleModal extends Modal {
     const meta = this.contentEl.createDiv({ cls: "salah-schedule-meta" });
     meta.createDiv({ text: "Hijri: " + this.schedule.hijriDate });
     meta.createDiv({ text: "Location: " + this.schedule.locationName });
-    // These buttons run the registered commands rather than opening a modal
-    // directly, so they behave exactly like the palette/hotkey versions. The
-    // command modal stacks over this one, the same way the time picker stacks
-    // over the Iqama editor.
+
     const actions = this.contentEl.createDiv({ cls: "salah-schedule-actions" });
-    // Add icons with `addButtonIcon()` rather than `ButtonComponent.setIcon()`;
-    // that method empties the button and would erase the label.
+
     addButtonIcon(new ButtonComponent(actions).setButtonText("Update Iqama times"), "clock").onClick(() => this.executeCommand("edit-iqama-times"));
     addButtonIcon(new ButtonComponent(actions).setButtonText("Set Hijri offset"), "calendar-plus").onClick(() => this.executeCommand("set-hijri-offset"));
     addButtonIcon(new ButtonComponent(actions).setButtonText("View calendar"), "calendar-days").onClick(() => this.executeCommand("open-prayer-calendar"));
   }
 }
 
-/**
- * Small numeric editor for the Hijri day offset. Validation lives here rather
- * than in the setting field so the command and settings tab share the same
- * -30..30 whole-day rule.
- */
 class HijriOffsetModal extends Modal {
   constructor(
     app: App,
@@ -1085,12 +890,6 @@ class HijriOffsetModal extends Modal {
   }
 }
 
-/**
- * Shared Iqama/Jumu'ah time controls.
- *
- * Both the settings tab and the command modal use this table, so labels,
- * dropdowns, inputs, and buttons occupy identical columns in both places.
- */
 type EditableTimeRule = { mode: "fixed"; time: string } | { mode: "offset"; minutes: number };
 
 interface IqamaTableHandlers {
@@ -1206,13 +1005,6 @@ function renderIqamaTable(
   }
 }
 
-/**
- * Editor for all Iqama rules plus the Friday Khutbah/Jumu'ah entries.
- *
- * Dropdown changes rebuild the table because the selected mode decides which
- * extra controls exist (time picker vs. offset steppers). `working` is a copy;
- * nothing is persisted until "Save all".
- */
 class IqamaEditorModal extends Modal {
   private readonly workingIqama: Record<string, IqamaRule>;
   private readonly workingJumuah: JumuahSettings;
@@ -1246,8 +1038,7 @@ class IqamaEditorModal extends Modal {
       .setDesc("Show Friday Khutbah and Jumu'ah Iqama times alongside Dhuhr. Disable this if you do not attend Jumu'ah.")
       .addToggle((toggle) => toggle.setValue(this.workingJumuah.enabled).onChange((value) => {
         this.workingJumuah.enabled = value;
-        // Rebuild after the change handler returns so the table is not rebuilt
-        // from inside its own row loop.
+
         window.setTimeout(() => this.render(), 0);
       }));
 
@@ -1271,13 +1062,6 @@ class IqamaEditorModal extends Modal {
   }
 }
 
-/**
- * Per-event notification matrix.
- *
- * Preferences are keyed by `kind|name` (see `eventNotificationKey`) rather than
- * by time, so changing a prayer/Iqama time keeps the user's toggles. Missing
- * keys default to both notices enabled.
- */
 class EventNotificationModal extends Modal {
   constructor(
     app: App,
@@ -1317,8 +1101,7 @@ class EventNotificationModal extends Modal {
         toggle.dispatchEvent(new Event("change"));
       }
     };
-    // Calendar reminders use the same preferences map with a `calendar|` key.
-    // Missing keys default to enabled, so every Islamic day notice starts on.
+
     const calendarHeading = grid.createDiv({ cls: "salah-notification-row salah-notification-subheading" });
     calendarHeading.createDiv({ text: "Islamic calendar" });
     calendarHeading.createDiv({ text: "Enabled" });
@@ -1366,26 +1149,6 @@ class EventNotificationModal extends Modal {
   }
 }
 
-/**
- * Time chooser used by fixed Iqama and custom-time fields.
- *
- * Peculiarities:
- * - Each wheel is a native scroll container with exactly five visible rows
- *   (up2, up1, middle, down1, down2) and two spacer rows above/below. The
- *   resting scroll offset is therefore always `index * rowHeight`; see
- *   `src/time-wheel.ts` for the derivation and tests.
- * - Alignment never measures DOM rectangles. Rect-based centring is sensitive
- *   to modal layout timing, zoom, and sub-pixel scroll positions, which is what
- *   previously left the wheel half a row off when the modal first opened.
- *   Instead the picker waits for layout, assigns an exact `scrollTop`, and
- *   reveals the wheels only afterwards.
- * - CSS `scroll-snap-type` plus a short debounce ("settle") keeps trackpad and
- *   touch scrolling snapped to a row. Mouse-wheel steps are intercepted and
- *   moved by exactly one row, so they never produce an in-between position.
- * - The row height/count are mirrored by CSS variables set on `.salah-wheel-picker`.
- *   If they change, update `src/time-wheel.ts`, its unit tests, and the CSS
- *   fallbacks in `styles.css` together.
- */
 class TimePickerModal extends Modal {
   private animationFrames = new Set<number>();
   private timers = new Set<number>();
@@ -1398,7 +1161,6 @@ class TimePickerModal extends Modal {
     super(app);
   }
 
-  /** Track scheduled callbacks so none run after the modal closes. */
   private scheduleFrame(callback: () => void): number {
     const id = window.requestAnimationFrame(() => {
       this.animationFrames.delete(id);
@@ -1462,7 +1224,7 @@ class TimePickerModal extends Modal {
       const count = itemsIn(element).length;
       return timeWheelIndexFromScroll(element.scrollTop, TIME_WHEEL_ROW_HEIGHT, count);
     };
-    /** Snap to one row and mark it selected. Returns the clamped index. */
+
     const alignWheel = (element: HTMLElement, index: number): number => {
       const items = itemsIn(element);
       if (items.length === 0) return 0;
@@ -1531,8 +1293,7 @@ class TimePickerModal extends Modal {
         if ((index === 0 && direction < 0) || (index === items.length - 1 && direction > 0)) wheelRemainder = 0;
         applyIndex(index);
       }, { passive: false });
-      // Native scrolling (trackpad/touch/keyboard scroll) can stop between rows.
-      // Preview the nearest selection while it moves, then snap after it settles.
+
       element.addEventListener("scroll", () => {
         this.cancelFrame(frame);
         frame = this.scheduleFrame(() => {
@@ -1570,10 +1331,7 @@ class TimePickerModal extends Modal {
     });
     renderHours();
     syncPeriod();
-    // Wait for the modal's first layout pass before measuring scrollTop limits.
-    // `visibility` is held back by CSS until `is-ready`, avoiding a visible jump.
-    // A timeout fallback keeps the modal usable if rAF is throttled (for example
-    // while an Obsidian window is in the background).
+
     let revealed = false;
     const revealWheels = (): void => {
       if (revealed) return;
@@ -1593,14 +1351,35 @@ class TimePickerModal extends Modal {
   }
 }
 
-/**
- * Settings tab.
- *
- * Peculiarity: many controls save immediately (there is no Apply button), and
- * some of them rebuild the whole tab because the Iqama rule dropdown changes
- * which controls are visible. `refreshAtCurrentScroll()` exists to keep the
- * settings pane from jumping to the top during those rebuilds.
- */
+function addToggleSetting(container: HTMLElement, name: string, desc: string | null, value: boolean, onChange: (value: boolean) => void): void {
+  const setting = new Setting(container).setName(name);
+  if (desc) setting.setDesc(desc);
+  setting.addToggle(toggle => toggle.setValue(value).onChange(onChange));
+}
+
+function addTextSetting(container: HTMLElement, name: string, desc: string | null, value: string, placeholder: string | null, onChange: (value: string) => void): Setting {
+  const setting = new Setting(container).setName(name);
+  if (desc) setting.setDesc(desc);
+  setting.addText(text => {
+    if (placeholder !== null) text.setPlaceholder(placeholder);
+    text.setValue(value).onChange(onChange);
+  });
+  return setting;
+}
+
+function addButtonSetting(container: HTMLElement, name: string, desc: string, buttonText: string, icon: IconName, onClick: () => void): void {
+  new Setting(container)
+    .setName(name)
+    .setDesc(desc)
+    .addButton(button => addButtonIcon(button.setButtonText(buttonText), icon).onClick(onClick));
+}
+
+const COLOR_DEFAULTS: Record<ColorSettingKey, string> = {
+  countdownRedColor: "#dc5082",
+  countdownOrangeColor: "#ffa500",
+  countdownNormalColor: "#cdd6f4",
+};
+
 class SalahSettingsTab extends PluginSettingTab {
   private activeTab: SettingsTabId = "location";
 
@@ -1608,15 +1387,11 @@ class SalahSettingsTab extends PluginSettingTab {
     super(app, plugin);
   }
 
-  /** Re-render the active tab without changing the selected tab or scroll offset. */
   refreshAtCurrentScroll(): void {
     this.renderSettings(false);
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
-    // This tab is rendered imperatively because it contains dynamic rows and
-    // modal editors. Returning an empty list keeps `display()` as the fallback
-    // for Obsidian versions before 1.13 and for this custom layout.
     return [];
   }
 
@@ -1680,138 +1455,99 @@ class SalahSettingsTab extends PluginSettingTab {
   }
 
   private renderLocationSettings(container: HTMLElement): void {
-    let latitude = this.plugin.settings.coordinates?.latitude ?? Number.NaN;
-    let longitude = this.plugin.settings.coordinates?.longitude ?? Number.NaN;
-    let locationName = this.plugin.settings.locationName;
+    const settings = this.plugin.settings;
+    let latitude = settings.coordinates?.latitude ?? Number.NaN;
+    let longitude = settings.coordinates?.longitude ?? Number.NaN;
+    let locationName = settings.locationName;
+    const rerenderIfActive = (tab: SettingsTabId): void => {
+      if (this.activeTab === tab) this.refreshAtCurrentScroll();
+    };
     new Setting(container)
       .setName("Current location")
       .setDesc(`${locationName || "No location detected yet."}; detect, search, or save coordinates below.`)
-      .addButton((button) => addButtonIcon(button.setButtonText("Detect location"), "locate-fixed").onClick(() => {
+      .addButton(button => addButtonIcon(button.setButtonText("Detect location"), "locate-fixed").onClick(() => {
         const tab = this.activeTab;
-        void this.plugin.detectAgain(false).then(() => {
-          // Re-render only if the user is still on this tab; otherwise the
-          // refresh would discard unsaved input in the tab they switched to.
-          if (this.activeTab === tab) this.refreshAtCurrentScroll();
-        });
+        void this.plugin.detectAgain(false).then(() => rerenderIfActive(tab));
       }))
-      .addButton((button) => addButtonIcon(button.setButtonText("Choose location"), "map-pin").onClick(() => {
+      .addButton(button => addButtonIcon(button.setButtonText("Choose location"), "map-pin").onClick(() => {
         const tab = this.activeTab;
-        this.plugin.openLocationPicker(() => {
-          if (this.activeTab === tab) this.refreshAtCurrentScroll();
-        });
+        this.plugin.openLocationPicker(() => rerenderIfActive(tab));
       }))
-      .addButton((button) => addButtonIcon(button.setButtonText("Save coordinates"), "save").onClick(() => {
+      .addButton(button => addButtonIcon(button.setButtonText("Save coordinates"), "save").onClick(() => {
         const tab = this.activeTab;
-        void this.plugin.setLocation({ latitude, longitude }, locationName || "Manual location").then(() => {
-          if (this.activeTab === tab) this.refreshAtCurrentScroll();
-        });
+        void this.plugin.setLocation({ latitude, longitude }, locationName || "Manual location").then(() => rerenderIfActive(tab));
       }));
-    new Setting(container)
-      .setName("Latitude")
-      .setDesc("Latitude −90 to 90; for example, 40.7128.")
-      .addText((text) => text
-        .setPlaceholder("e.g. 40.7128")
-        .setValue(this.plugin.settings.coordinates ? String(latitude) : "")
-        .onChange((value) => {
-          latitude = parseCoordinateInput(value);
-        }));
-    new Setting(container)
-      .setName("Longitude")
-      .setDesc("Longitude −180 to 180; west is negative. For example, −74.0060.")
-      .addText((text) => text
-        .setPlaceholder("e.g. -74.0060")
-        .setValue(this.plugin.settings.coordinates ? String(longitude) : "")
-        .onChange((value) => {
-          longitude = parseCoordinateInput(value);
-        }));
-    new Setting(container)
-      .setName("Location name")
-      .addText((text) => text.setValue(locationName).onChange((value) => {
-        locationName = value;
-      }));
+    const initialCoordinates = settings.coordinates;
+    addTextSetting(container, "Latitude", "Latitude −90 to 90; for example, 40.7128.", initialCoordinates ? String(latitude) : "", "e.g. 40.7128", value => { latitude = parseCoordinateInput(value); });
+    addTextSetting(container, "Longitude", "Longitude −180 to 180; west is negative. For example, −74.0060.", initialCoordinates ? String(longitude) : "", "e.g. -74.0060", value => { longitude = parseCoordinateInput(value); });
+    addTextSetting(container, "Location name", null, locationName, null, value => { locationName = value; });
   }
 
   private renderPrayerSettings(container: HTMLElement): void {
+    const settings = this.plugin.settings;
     new Setting(container).setName("Prayer times and Hijri date").setHeading();
     new Setting(container)
       .setName("Calculation method")
       .setDesc("Choose your local prayer-time convention.")
-      .addDropdown((dropdown) => {
+      .addDropdown(dropdown => {
         for (const method of CALCULATION_METHODS) dropdown.addOption(String(method.id), method.label);
-        dropdown.setValue(String(this.plugin.settings.calculationMethod)).onChange((value) => {
-          this.plugin.settings.calculationMethod = Number(value);
+        dropdown.setValue(String(settings.calculationMethod)).onChange(value => {
+          settings.calculationMethod = Number(value);
           void this.plugin.saveAndRefresh();
         });
       });
     new Setting(container)
       .setName("High-latitude adjustment")
       .setDesc("Use a night-fraction rule when Fajr or Isha is missing or extreme in summer.")
-      .addDropdown((dropdown) => dropdown
-        .addOption("0", "None")
-        .addOption("1", "Middle of the night")
-        .addOption("2", "One-seventh of the night")
-        .addOption("3", "Angle-based")
-        .setValue(String(this.plugin.settings.latitudeAdjustmentMethod))
-        .onChange((value) => {
-          this.plugin.settings.latitudeAdjustmentMethod = Number(value);
+      .addDropdown(dropdown => dropdown
+        .addOption("0", "None").addOption("1", "Middle of the night").addOption("2", "One-seventh of the night").addOption("3", "Angle-based")
+        .setValue(String(settings.latitudeAdjustmentMethod))
+        .onChange(value => {
+          settings.latitudeAdjustmentMethod = Number(value);
           void this.plugin.saveAndRefresh();
         }));
-    const hijriState: { input: HTMLInputElement | null } = { input: null };
+    let hijriInput: HTMLInputElement | null = null;
     const changeHijriOffset = (amount: number): void => {
-      const typed = hijriState.input ? parseIntegerInput(hijriState.input.value, -30, 30) : null;
-      const current = typed ?? this.plugin.settings.hijriOffset;
-      const offset = current + amount;
+      const typed = hijriInput ? parseIntegerInput(hijriInput.value, -30, 30) : null;
+      const offset = (typed ?? settings.hijriOffset) + amount;
       if (Math.abs(offset) > 30) return;
-      this.plugin.settings.hijriOffset = offset;
-      if (hijriState.input) hijriState.input.value = String(offset);
+      settings.hijriOffset = offset;
+      if (hijriInput) hijriInput.value = String(offset);
       void this.plugin.saveAndRefresh();
     };
     new Setting(container)
       .setName("Hijri offset (days)")
-      .addText((text) => {
-        text.setValue(String(this.plugin.settings.hijriOffset)).onChange((value) => {
+      .addText(text => {
+        hijriInput = text.inputEl;
+        text.setValue(String(settings.hijriOffset)).onChange(value => {
           const offset = parseIntegerInput(value, -30, 30);
-          if (offset !== null) {
-            this.plugin.settings.hijriOffset = offset;
-            this.plugin.queueSettingsChange(true);
-          }
+          if (offset === null) return;
+          settings.hijriOffset = offset;
+          this.plugin.queueSettingsChange(true);
         });
-        hijriState.input = text.inputEl;
       })
-      .addButton((button) => button.setIcon("minus").setTooltip("Decrease Hijri offset by one day").onClick(() => changeHijriOffset(-1)))
-      .addButton((button) => button.setIcon("plus").setTooltip("Increase Hijri offset by one day").onClick(() => changeHijriOffset(1)));
-
+      .addButton(button => button.setIcon("minus").setTooltip("Decrease Hijri offset by one day").onClick(() => changeHijriOffset(-1)))
+      .addButton(button => button.setIcon("plus").setTooltip("Increase Hijri offset by one day").onClick(() => changeHijriOffset(1)));
     new Setting(container)
       .setName("Prayer time offsets (minutes)")
       .setDesc("Adjust fetched provider times per prayer. Positive values delay a prayer; negative values advance it.")
       .setHeading();
     for (const prayer of ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"]) {
-      new Setting(container)
-        .setName(prayer + " offset")
-        .setDesc("Minutes added to the online provider time.")
-        .addText((text) => text
-          .setPlaceholder("0")
-          .setValue(String(this.plugin.settings.prayerTimeOffsets?.[prayer] ?? 0))
-          .onChange((value) => {
-            const offset = parseIntegerInput(value, -180, 180);
-            if (offset !== null) {
-              this.plugin.settings.prayerTimeOffsets = {
-                ...this.plugin.settings.prayerTimeOffsets,
-                [prayer]: offset,
-              };
-              this.plugin.queueSettingsChange(true);
-            }
-          }));
+      addTextSetting(container, prayer + " offset", "Minutes added to the online provider time.", String(settings.prayerTimeOffsets?.[prayer] ?? 0), "0", value => {
+        const offset = parseIntegerInput(value, -180, 180);
+        if (offset === null) return;
+        settings.prayerTimeOffsets = { ...settings.prayerTimeOffsets, [prayer]: offset };
+        this.plugin.queueSettingsChange(true);
+      });
     }
     new Setting(container)
       .setName("Hijri rollover")
       .setDesc("Use the location's sunset or local midnight.")
-      .addDropdown((dropdown) => dropdown
-        .addOption("maghrib", "After sunset")
-        .addOption("midnight", "At midnight")
-        .setValue(this.plugin.settings.hijriRollover)
-        .onChange((value) => {
-          this.plugin.settings.hijriRollover = value as Settings["hijriRollover"];
+      .addDropdown(dropdown => dropdown
+        .addOption("maghrib", "After sunset").addOption("midnight", "At midnight")
+        .setValue(settings.hijriRollover)
+        .onChange(value => {
+          settings.hijriRollover = value as Settings["hijriRollover"];
           void this.plugin.saveAndRefresh();
         }));
   }
@@ -1821,163 +1557,111 @@ class SalahSettingsTab extends PluginSettingTab {
     new Setting(container)
       .setName("Default calendar month style")
       .setDesc("Default month style for the calendar.")
-      .addDropdown((dropdown) => dropdown
-        .addOption("hijri", "Hijri months")
-        .addOption("gregorian", "Gregorian months")
+      .addDropdown(dropdown => dropdown
+        .addOption("hijri", "Hijri months").addOption("gregorian", "Gregorian months")
         .setValue(this.plugin.settings.calendarMonthStyle)
-        .onChange((value) => {
+        .onChange(value => {
           this.plugin.settings.calendarMonthStyle = value as Settings["calendarMonthStyle"];
           void this.plugin.persistSettings();
         }));
-    new Setting(container)
-      .setName("Calendar highlights")
-      .setDesc("Choose special Islamic days, fasting days, Jumu'ah, individual weekdays, and colours.")
-      .addButton((button) => addButtonIcon(button.setButtonText("Configure highlights…"), "palette").onClick(() => this.openCalendarHighlights()));
+    addButtonSetting(container, "Calendar highlights", "Choose special Islamic days, fasting days, Jumu'ah, individual weekdays, and colours.", "Configure highlights…", "palette", () => this.openCalendarHighlights());
   }
 
   private renderStatusBarSettings(container: HTMLElement): void {
+    const settings = this.plugin.settings;
     new Setting(container).setName("Status bar").setHeading();
-    new Setting(container)
-      .setName("Show status bar item")
-      .setDesc("Show or hide the status-bar countdown.")
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.statusBarVisible).onChange((value) => {
-        this.plugin.settings.statusBarVisible = value;
-        this.plugin.applyStatusBarVisibility();
-        void this.plugin.persistSettings();
-      }));
+    addToggleSetting(container, "Show status bar item", "Show or hide the status-bar countdown.", settings.statusBarVisible, value => {
+      settings.statusBarVisible = value;
+      this.plugin.applyStatusBarVisibility();
+      void this.plugin.persistSettings();
+    });
     const templateSetting = new Setting(container)
       .setName("Status bar template")
       .setDesc("Tokens: {next}, {time}, {countdown}, {hijri}, {hijri:month}, {hijri:long}, {location}.")
-      .addTextArea((text) => {
-        text
-          .setPlaceholder(DEFAULTS.statusTemplate)
-          .setValue(this.plugin.settings.statusTemplate || DEFAULTS.statusTemplate)
-          .onChange((value) => {
-            this.plugin.settings.statusTemplate = value;
-            this.plugin.queueSettingsChange(false);
-          });
+      .addTextArea(text => {
+        text.setPlaceholder(DEFAULTS.statusTemplate).setValue(settings.statusTemplate || DEFAULTS.statusTemplate).onChange(value => {
+          settings.statusTemplate = value;
+          this.plugin.queueSettingsChange(false);
+        });
         text.inputEl.rows = 3;
         text.inputEl.addClass("salah-template-input");
       });
     templateSetting.settingEl.addClass("salah-template-setting");
-
     new Setting(container).setName("Countdown colors").setHeading();
-    new Setting(container)
-      .setName("Red countdown threshold (minutes)")
-      .setDesc("Red countdown threshold in minutes. Default: 5.")
-      .addText((text) => text.setValue(String(this.plugin.settings.countdownRedMinutes)).onChange((value) =>
-        this.updateMinutes(value, "countdownRedMinutes", 1, 1440)));
-    new Setting(container)
-      .setName("Orange countdown threshold (minutes)")
-      .setDesc("Orange applies below this value; normal color applies above. Default: 20.")
-      .addText((text) => text.setValue(String(this.plugin.settings.countdownNormalMinutes)).onChange((value) =>
-        this.updateMinutes(value, "countdownNormalMinutes", 1, 1440)));
+    addTextSetting(container, "Red countdown threshold (minutes)", "Red countdown threshold in minutes. Default: 5.", String(settings.countdownRedMinutes), null, value => this.updateMinutes(value, "countdownRedMinutes", 1, 1440));
+    addTextSetting(container, "Orange countdown threshold (minutes)", "Orange applies below this value; normal color applies above. Default: 20.", String(settings.countdownNormalMinutes), null, value => this.updateMinutes(value, "countdownNormalMinutes", 1, 1440));
     this.addColorSetting(container, "Red countdown color", "countdownRedColor");
     this.addColorSetting(container, "Orange countdown color", "countdownOrangeColor");
     this.addColorSetting(container, "Normal countdown color", "countdownNormalColor");
-    new Setting(container)
-      .setName("Use Obsidian theme for normal countdown color")
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.countdownNormalUsesTheme).onChange((value) => {
-        this.plugin.settings.countdownNormalUsesTheme = value;
-        void this.plugin.persistSettings();
-      }));
+    addToggleSetting(container, "Use Obsidian theme for normal countdown color", null, settings.countdownNormalUsesTheme, value => {
+      settings.countdownNormalUsesTheme = value;
+      void this.plugin.persistSettings();
+    });
   }
 
   private renderNotificationSettings(container: HTMLElement): void {
+    const settings = this.plugin.settings;
     new Setting(container).setName("Notifications").setHeading();
-    new Setting(container)
-      .setName("Prayer time notifications")
-      .setDesc("Notify when enabled events occur.")
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.notificationsEnabled).onChange((value) => {
-        this.plugin.settings.notificationsEnabled = value;
-        void this.plugin.persistSettings();
-      }));
-    new Setting(container)
-      .setName("Play notification sound")
-      .setDesc("Play a tone with notifications.")
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.notificationSound).onChange((value) => {
-        this.plugin.settings.notificationSound = value;
-        void this.plugin.persistSettings();
-      }));
+    addToggleSetting(container, "Prayer time notifications", "Notify when enabled events occur.", settings.notificationsEnabled, value => {
+      settings.notificationsEnabled = value;
+      void this.plugin.persistSettings();
+    });
+    addToggleSetting(container, "Play notification sound", "Play a tone with notifications.", settings.notificationSound, value => {
+      settings.notificationSound = value;
+      void this.plugin.persistSettings();
+    });
     new Setting(container)
       .setName("Notification volume")
-      .addSlider((slider) => slider.setLimits(0, 100, 5).setValue(this.plugin.settings.notificationVolume).onChange((value) => {
-        this.plugin.settings.notificationVolume = value;
+      .addSlider(slider => slider.setLimits(0, 100, 5).setValue(settings.notificationVolume).onChange(value => {
+        settings.notificationVolume = value;
         this.plugin.queueSettingsChange(false);
       }))
-      .addButton((button) => addButtonIcon(button.setButtonText("Test sound"), "volume-2").onClick(() => this.plugin.playNotificationSound()));
-    new Setting(container)
-      .setName("Per-event notification settings")
-      .setDesc("Choose at-time and advance alerts for each event.")
-      .addButton((button) => addButtonIcon(button.setButtonText("Configure events…"), "bell-ring").onClick(() => this.openEventNotificationSettings()));
-    new Setting(container)
-      .setName("New Hijri month reminder")
-      .setDesc("Ask after 3 am on the first day of a new Hijri month whether to update the Hijri offset.")
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.newHijriMonthReminder).onChange((value) => {
-        this.plugin.settings.newHijriMonthReminder = value;
-        void this.plugin.persistSettings();
-      }));
-    new Setting(container)
-      .setName("Prayer/custom time advance notification (minutes)")
-      .setDesc("Minutes before prayer or custom events; 0 disables.")
-      .addText((text) => text.setPlaceholder("0").setValue(String(this.plugin.settings.prayerReminderMinutes)).onChange((value) =>
-        this.updateMinutes(value, "prayerReminderMinutes")));
-    new Setting(container)
-      .setName("Iqama advance notification (minutes)")
-      .setDesc("Minutes before Iqama; 0 disables.")
-      .addText((text) => text.setPlaceholder("0").setValue(String(this.plugin.settings.iqamaReminderMinutes)).onChange((value) =>
-        this.updateMinutes(value, "iqamaReminderMinutes")));
+      .addButton(button => addButtonIcon(button.setButtonText("Test sound"), "volume-2").onClick(() => this.plugin.playNotificationSound()));
+    addButtonSetting(container, "Per-event notification settings", "Choose at-time and advance alerts for each event.", "Configure events…", "bell-ring", () => this.openEventNotificationSettings());
+    addToggleSetting(container, "New Hijri month reminder", "Ask after 3 am on the first day of a new Hijri month whether to update the Hijri offset.", settings.newHijriMonthReminder, value => {
+      settings.newHijriMonthReminder = value;
+      void this.plugin.persistSettings();
+    });
+    addTextSetting(container, "Prayer/custom time advance notification (minutes)", "Minutes before prayer or custom events; 0 disables.", String(settings.prayerReminderMinutes), "0", value => this.updateMinutes(value, "prayerReminderMinutes"));
+    addTextSetting(container, "Iqama advance notification (minutes)", "Minutes before Iqama; 0 disables.", String(settings.iqamaReminderMinutes), "0", value => this.updateMinutes(value, "iqamaReminderMinutes"));
   }
 
   private renderOtherSettings(container: HTMLElement): void {
+    const settings = this.plugin.settings;
     new Setting(container).setName("Other").setHeading();
-    new Setting(container)
-      .setName("Refresh interval (minutes)")
-      .setDesc("Minutes between automatic refreshes.")
-      .addText((text) => text.setValue(String(this.plugin.settings.refreshMinutes)).onChange((value) => {
-        const minutes = parseIntegerInput(value, 5, Number.MAX_SAFE_INTEGER);
-        if (minutes !== null) {
-          this.plugin.settings.refreshMinutes = minutes;
-          this.plugin.queueSettingsChange(true);
-        }
-      }));
-    new Setting(container)
-      .setName("Use 24-hour time")
-      .setDesc("Use 24-hour time in the status bar and schedule.")
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.use24HourTime).onChange((value) => {
-        this.plugin.settings.use24HourTime = value;
-        void this.plugin.persistSettings();
-      }));
+    addTextSetting(container, "Refresh interval (minutes)", "Minutes between automatic refreshes.", String(settings.refreshMinutes), null, value => {
+      const minutes = parseIntegerInput(value, 5, Number.MAX_SAFE_INTEGER);
+      if (minutes === null) return;
+      settings.refreshMinutes = minutes;
+      this.plugin.queueSettingsChange(true);
+    });
+    addToggleSetting(container, "Use 24-hour time", "Use 24-hour time in the status bar and schedule.", settings.use24HourTime, value => {
+      settings.use24HourTime = value;
+      void this.plugin.persistSettings();
+    });
   }
 
   openEventNotificationSettings(): void {
     const events = this.plugin.schedule
       ? buildConfiguredEvents(this.plugin.schedule, this.plugin.settings)
-      : configuredFallbackEvents(this.plugin.settings);
-    // Friday-only entries are absent from a non-Friday timeline; add them so
-    // their notifications remain configurable on any day.
+      : buildFallbackEvents(this.plugin.settings);
     if (this.plugin.settings.jumuah.enabled) {
-      if (!events.some(event => event.name === "Khutbah")) {
-        events.push({ name: "Khutbah", time: "00:00", kind: "prayer" });
-      }
-      if (!events.some(event => event.name === "Jumu'ah Iqama")) {
-        events.push({ name: "Jumu'ah Iqama", time: "00:00", kind: "iqama" });
-      }
+      if (!events.some(event => event.name === "Khutbah")) events.push({ name: "Khutbah", time: "00:00", kind: "prayer" });
+      if (!events.some(event => event.name === "Jumu'ah Iqama")) events.push({ name: "Jumu'ah Iqama", time: "00:00", kind: "iqama" });
     }
-    new EventNotificationModal(this.app, events, this.plugin.settings.eventNotifications, (updated) => {
+    new EventNotificationModal(this.app, events, this.plugin.settings.eventNotifications, updated => {
       this.plugin.settings.eventNotifications = updated;
       void this.plugin.persistSettings();
     }).open();
   }
 
   openCalendarHighlights(): void {
-    new CalendarHighlightsModal(this.app, this.plugin.settings.calendarHighlights, (updated) => {
+    new CalendarHighlightsModal(this.app, this.plugin.settings.calendarHighlights, updated => {
       this.plugin.settings.calendarHighlights = updated;
       void this.plugin.persistSettings();
     }).open();
   }
 
-  /** Validate a minute setting before persisting it; invalid input leaves the old value. */
   updateMinutes(value: string, key: NumericSettingKey, min = 0, max = 1439): void {
     const minutes = parseIntegerInput(value, min, max);
     if (minutes === null) return;
@@ -1986,20 +1670,14 @@ class SalahSettingsTab extends PluginSettingTab {
   }
 
   addColorSetting(container: HTMLElement, label: string, key: ColorSettingKey): void {
-    const defaults: Record<ColorSettingKey, string> = {
-      countdownRedColor: "#dc5082",
-      countdownOrangeColor: "#ffa500",
-      countdownNormalColor: "#cdd6f4",
-    };
     new Setting(container)
       .setName(label)
-      .addColorPicker((picker) => picker.setValue(this.plugin.settings[key] || defaults[key]).onChange((color) => {
+      .addColorPicker(picker => picker.setValue(this.plugin.settings[key] || COLOR_DEFAULTS[key]).onChange(color => {
         this.plugin.settings[key] = color;
         this.plugin.queueSettingsChange(false);
       }));
   }
 
-  /** Build custom daily-time rows; the picker writes back into the in-progress add form. */
   addCustomTimes(container: HTMLElement): void {
     new Setting(container).setName("Custom daily times").setHeading();
     container.createEl("p", { text: "Add daily reminders or custom events in 24-hour time." });
@@ -2007,23 +1685,19 @@ class SalahSettingsTab extends PluginSettingTab {
     let time = "";
     new Setting(container)
       .setName("Add custom time")
-      .addText((text) => text.setPlaceholder("Name (e.g. Evening)").onChange((value) => {
-        name = value;
-      }))
-      .addText((text) => {
-        text.setPlaceholder("Hh:mm").onChange((value) => {
-          time = value;
-        });
+      .addText(text => text.setPlaceholder("Name (e.g. Evening)").onChange(value => { name = value; }))
+      .addText(text => {
+        text.setPlaceholder("Hh:mm").onChange(value => { time = value; });
         text.inputEl.addClass("salah-new-custom-time");
       })
-      .addButton((button) => button.setIcon("clock").setTooltip("Choose time").onClick(() => {
-        new TimePickerModal(this.app, time || "00:00", (value) => {
+      .addButton(button => button.setIcon("clock").setTooltip("Choose time").onClick(() => {
+        new TimePickerModal(this.app, time || "00:00", value => {
           time = value;
           const input = container.querySelector<HTMLInputElement>(".salah-new-custom-time");
           if (input) input.value = value;
         }).open();
       }))
-      .addButton((button) => addButtonIcon(button.setButtonText("Add"), "plus").onClick(() => {
+      .addButton(button => addButtonIcon(button.setButtonText("Add"), "plus").onClick(() => {
         const cleanName = name.trim();
         if (!cleanName || parseTime(time) === null) {
           new Notice("Enter a name and a valid time in hh:mm format.", 10_000);
@@ -2037,7 +1711,7 @@ class SalahSettingsTab extends PluginSettingTab {
       new Setting(container)
         .setName(event.name)
         .setDesc(displayClock(event.time, this.plugin.settings.use24HourTime))
-        .addButton((button) => addButtonIcon(button.setButtonText("Remove"), "trash-2").onClick(() => {
+        .addButton(button => addButtonIcon(button.setButtonText("Remove"), "trash-2").onClick(() => {
           this.plugin.settings.customTimes.splice(index, 1);
           void this.plugin.persistSettings();
           this.refreshAtCurrentScroll();
@@ -2048,24 +1722,23 @@ class SalahSettingsTab extends PluginSettingTab {
   addIqamaSettings(container: HTMLElement): void {
     new Setting(container).setName("Iqama times").setHeading();
     container.createEl("p", { text: "Choose a fixed time or offset; negative offsets are allowed." });
-    new Setting(container)
-      .setName("Jumu'ah support")
-      .setDesc("Show Friday Khutbah and Jumu'ah Iqama times alongside Dhuhr. Disable this if you do not attend Jumu'ah.")
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.jumuah.enabled).onChange((value) => {
-        this.plugin.settings.jumuah.enabled = value;
-        void this.plugin.persistSettings();
-        window.setTimeout(() => this.refreshAtCurrentScroll(), 0);
-      }));
+    addToggleSetting(container, "Jumu'ah support", "Show Friday Khutbah and Jumu'ah Iqama times alongside Dhuhr. Disable this if you do not attend Jumu'ah.", this.plugin.settings.jumuah.enabled, value => {
+      this.plugin.settings.jumuah.enabled = value;
+      void this.plugin.persistSettings();
+      window.setTimeout(() => this.refreshAtCurrentScroll(), 0);
+    });
+    const update = (rerender: boolean): void => {
+      void this.plugin.persistSettings();
+      if (rerender) window.setTimeout(() => this.refreshAtCurrentScroll(), 0);
+    };
     renderIqamaTable(this.app, container, this.plugin.settings.iqama, this.plugin.settings.jumuah, {
       iqama: (prayer, rule, rerender) => {
         this.plugin.settings.iqama[prayer] = rule;
-        void this.plugin.persistSettings();
-        if (rerender) window.setTimeout(() => this.refreshAtCurrentScroll(), 0);
+        update(rerender);
       },
       jumuah: (key, rule, rerender) => {
         this.plugin.settings.jumuah[key] = rule;
-        void this.plugin.persistSettings();
-        if (rerender) window.setTimeout(() => this.refreshAtCurrentScroll(), 0);
+        update(rerender);
       },
     });
   }

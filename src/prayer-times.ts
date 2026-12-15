@@ -28,7 +28,6 @@ type HijriResponse = {
 
 const PRAYER_NAMES = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"] as const;
 
-/** Reject a malformed service timezone before it reaches Intl-based countdowns. */
 function validTimeZone(value: string | undefined): string | undefined {
   if (!value) return undefined;
   try {
@@ -39,7 +38,6 @@ function validTimeZone(value: string | undefined): string | undefined {
   }
 }
 
-/** Build a timings request for one location-local Gregorian date. */
 function scheduleUrl(date: string, settings: Settings): URL {
   const { latitude, longitude } = settings.coordinates!;
   const url = new URL(`https://api.aladhan.com/v1/timings/${date}`);
@@ -104,7 +102,6 @@ async function requestHijriConversion(date: string, settings: Settings): Promise
   }
 }
 
-/** Fetch one day's Fajr in location minutes, applying the user's offset. */
 export async function loadFajrMinutes(settings: Settings, date: string): Promise<number | null> {
   const payload = await requestSchedule(scheduleUrl(date, settings));
   const base = parseTime(payload.data.timings.Fajr);
@@ -113,7 +110,6 @@ export async function loadFajrMinutes(settings: Settings, date: string): Promise
   return ((base + offset) % 1440 + 1440) % 1440;
 }
 
-/** Load one local day's prayer schedule and service-adjusted Hijri date. */
 export async function loadSchedule(settings: Settings, now = new Date()): Promise<Schedule> {
   if (!settings.coordinates) throw new Error("Set location in plugin settings.");
   const date = `${now.getDate()}-${now.getMonth() + 1}-${now.getFullYear()}`;
@@ -139,13 +135,12 @@ export async function loadSchedule(settings: Settings, now = new Date()): Promis
   // Compare the location's current wall clock to that location's Maghrib.
   const nowMinutes = minutesAtLocation(now, timeZone);
   const hijriDayOffset = hijriAdjustmentForNow(settings.hijriOffset, settings.hijriRollover, nowMinutes, adjustedTime("Maghrib"));
-  let hijri = payload.data.date.hijri;
-  if (hijriDayOffset !== 0) {
-    // Some API deployments ignore the documented adjustment query parameter. Requesting
-    // the converted Hijri date for a shifted Gregorian day works consistently while the
-    // prayer rows continue to use timings from the actual location-local date.
-    hijri = await requestHijriConversion(shiftGregorianDate(locationDate, hijriDayOffset), settings);
-  }
+  // Some API deployments ignore the documented adjustment query parameter. Requesting
+  // the converted Hijri date for a shifted Gregorian day works consistently while the
+  // prayer rows continue to use timings from the actual location-local date.
+  const hijriPromise = hijriDayOffset !== 0
+    ? requestHijriConversion(shiftGregorianDate(locationDate, hijriDayOffset), settings)
+    : Promise.resolve(payload.data.date.hijri);
 
   // Maghrib is the sunset prayer and is the only evening prayer row.
   const prayers: Record<string, string> = {
@@ -158,17 +153,17 @@ export async function loadSchedule(settings: Settings, now = new Date()): Promis
   };
   const maghrib = adjusted.get("Maghrib")?.minutes ?? null;
   const fajr = adjusted.get("Fajr")?.minutes ?? null;
-  if (maghrib !== null && fajr !== null) {
-    // Islamic midnight and Last Third belong to the night that starts at this
-    // Maghrib and ends at tomorrow's Fajr. Requesting tomorrow's Fajr keeps the
-    // night length from using the Fajr that already passed this morning; fall
-    // back to today's if the extra request fails.
-    let nextFajr = fajr;
-    try {
-      nextFajr = (await loadFajrMinutes(settings, shiftGregorianDate(locationDate, 1))) ?? fajr;
-    } catch (error) {
+  // Islamic midnight and Last Third belong to the night that starts at this
+  // Maghrib and ends at tomorrow's Fajr; this request is independent of the
+  // Hijri conversion above, so both run concurrently.
+  const nextFajrPromise: Promise<number> = maghrib !== null && fajr !== null
+    ? loadFajrMinutes(settings, shiftGregorianDate(locationDate, 1)).then(value => value ?? fajr).catch((error: unknown) => {
       console.warn("Salah & Hijri Times: couldn't fetch tomorrow's Fajr; using today's for midnight.", error);
-    }
+      return fajr;
+    })
+    : Promise.resolve(fajr ?? 0);
+  const [hijri, nextFajr] = await Promise.all([hijriPromise, nextFajrPromise]);
+  if (maghrib !== null && fajr !== null) {
     // Islamic midnight is halfway through the night; Last Third begins two-thirds
     // of the way. Both are calculated from the same parsed minutes, never fetched,
     // and have no Iqama.

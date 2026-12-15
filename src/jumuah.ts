@@ -8,7 +8,6 @@ export interface JumuahTimes {
   iqama: string | null;
 }
 
-/** Read a clock value, tolerating trailing timezone annotations such as " (IST)". */
 function minutesOf(value: string | null | undefined): number | null {
   if (!value) return null;
   const match = /^(\d{1,2}):(\d{2})/.exec(value);
@@ -47,13 +46,6 @@ function resolveRule(
   return baseMinutes === null ? null : formatTime(baseMinutes + rule.minutes);
 }
 
-/**
- * Resolve Khutbah and Jumu'ah Iqama for one day.
- *
- * The two rules may refer to each other. A reference cycle (for example both
- * sides offset from the other) resolves to `null` instead of recursing forever;
- * the schedule then shows a dash for the missing time.
- */
 export function resolveJumuahTimes(
   settings: JumuahSettings,
   prayers: Array<{ name: string; time: string }>,
@@ -64,13 +56,11 @@ export function resolveJumuahTimes(
   };
 }
 
-/** UI-only dropdown value for a persisted Jumu'ah rule. */
 export function jumuahRuleSelection(rule: JumuahRule): string {
   if (rule.mode !== "offset") return rule.mode;
   return "offset-" + rule.from.toLowerCase();
 }
 
-/** Convert a dropdown value back into a persisted rule, preserving minutes/from where possible. */
 export function jumuahRuleForSelection(
   selection: string,
   current: JumuahRule,
@@ -85,4 +75,3 @@ export function jumuahRuleForSelection(
   }
   return { mode: "disabled" };
 }
-

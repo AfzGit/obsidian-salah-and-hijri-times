@@ -3,37 +3,18 @@ import type { App, Modifier } from "obsidian";
 import { formatClock, formatTime } from "./time";
 import { locationDateParts, shiftGregorianDate } from "./hijri-date";
 import type { Settings } from "./types";
-import {
-  calculateLastThird,
-  calculateMidnight,
-  mapCalendarDates,
-  normalizeCalendarDateKey,
-} from "./calendar-data";
+import { calculateLastThird, calculateMidnight, mapCalendarDates, normalizeCalendarDateKey } from "./calendar-data";
 import type { CalendarApiDate, CalendarEntry } from "./calendar-data";
 import { resolveCalendarView } from "./calendar-fallback";
+import type { CalendarMode } from "./calendar-fallback";
 import { fetchJson } from "./http";
-import {
-  LruCache,
-  RequestCache,
-  calendarMonthCacheKey,
-  monthKeyFromDateKey,
-  relabelGregorianMonth,
-  relabelHijriMonth,
-} from "./calendar-cache";
+import { LruCache, RequestCache, calendarMonthCacheKey, monthKeyFromDateKey, relabelGregorianMonth, relabelHijriMonth } from "./calendar-cache";
 import type { HijriLabel } from "./calendar-cache";
-import {
-  HIJRI_MONTH_NAMES,
-  findSpecialEventDate,
-  highlightColor,
-  highlightsForDay,
-  isSpecialHighlightEnabled,
-  specialDaysForDay,
-} from "./islamic-events";
+import { HIJRI_MONTH_NAMES, findSpecialEventDate, highlightColor, highlightsForDay, isSpecialHighlightEnabled, specialDaysForDay } from "./islamic-events";
 import type { CalendarHighlight, HijriDateRef } from "./islamic-events";
 import { resolveJumuahTimes } from "./jumuah";
 import { addInlineIcon } from "./ui-icons";
 
-type CalendarMode = "hijri" | "gregorian";
 type CalendarResponse = { code: number; data: CalendarApiDate[] };
 type HijriCalendarResponse = {
   code: number;
@@ -49,24 +30,18 @@ const responseCache = new RequestCache<string, CalendarEntry[]>(24);
 const hijriLabelCache = new RequestCache<string, Map<string, HijriLabel>>(24);
 const composedMonthCache = new LruCache<string, CalendarEntry[]>(24);
 
-/** Format API time values consistently with the user's time-format preference. */
-function displayTime(value: string, use24Hour: boolean): string {
-  // Provider timings may carry a trailing timezone annotation such as " (EET)".
-  // The calendar rows already use the location's times, so omit that suffix.
+function parseClockMinutes(value: string): number | null {
   const match = /^(\d{1,2}):(\d{2})/.exec(value);
-  if (!match) return value;
+  if (!match) return null;
   const minutes = Number(match[1]) * 60 + Number(match[2]);
-  if (!Number.isInteger(minutes) || minutes < 0 || minutes >= 1440) return value;
-  return formatClock(minutes, use24Hour);
+  return Number.isInteger(minutes) && minutes >= 0 && minutes < 1440 ? minutes : null;
 }
 
-/**
- * Calendar modal with both Hijri-month and Gregorian-month navigation.
- *
- * Calendar labels always use civil midnight: the daily schedule's optional
- * Maghrib rollover never shifts a grid date. The API supplies the authoritative
- * Hijri month length; the configured offset is applied to those labels.
- */
+function displayTime(value: string, use24Hour: boolean): string {
+  const minutes = parseClockMinutes(value);
+  return minutes === null ? value : formatClock(minutes, use24Hour);
+}
+
 export class PrayerCalendarModal extends Modal {
   private mode: CalendarMode = "gregorian";
   private currentHijriYear = 0;
@@ -92,9 +67,6 @@ export class PrayerCalendarModal extends Modal {
     this.year = today.year;
     this.month = today.month;
     this.mode = settings.calendarMonthStyle || "hijri";
-    // The daily schedule's Hijri date may already have rolled over after
-    // Maghrib. The calendar is midnight-only, so only seed from it in midnight
-    // mode; otherwise it resolves the month from its own civil-day labels.
     this.seedHijriMonth(settings.hijriRollover === "midnight" ? currentHijriDate : undefined);
     if (this.mode === "gregorian") {
       this.year = today.year;
@@ -102,14 +74,10 @@ export class PrayerCalendarModal extends Modal {
     }
   }
 
-  /** Open the calendar and only fetch a conversion when no daily schedule exists yet. */
   async onOpen() {
     this.modalEl.addClass("salah-calendar-modal");
     this.registerCalendarKeys();
     if (!this.currentHijriYear) {
-      // Sunset rollover means the daily schedule's month may already be rolled
-      // over, so the civil-midnight month needs a request. Show a hint instead
-      // of an empty modal while it resolves.
       this.contentEl.empty();
       this.contentEl.createEl("p", { cls: "salah-calendar-loading", text: "Loading calendar…" });
       await this.findCurrentHijriMonth();
@@ -117,7 +85,6 @@ export class PrayerCalendarModal extends Modal {
     if (this.modalEl.isConnected) void this.render();
   }
 
-  /** Seed the current Hijri month from the already loaded daily schedule. */
   private seedHijriMonth(numericDate?: string) {
     const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(numericDate || "");
     if (!match) return;
@@ -130,7 +97,6 @@ export class PrayerCalendarModal extends Modal {
     this.year = year;
   }
 
-  /** Look up the current Hijri month only for an early command invocation. */
   private async findCurrentHijriMonth() {
     const requestedMode = this.mode;
     const today = this.todayParts();
@@ -148,19 +114,13 @@ export class PrayerCalendarModal extends Modal {
     } catch (error) {
       console.warn("Salah calendar could not determine the current Hijri month.", error);
     }
-    // Restore the user's preferred view when the Hijri month is known. When the
-    // lookup fails or omits today, fall back to Gregorian months rather than
-    // labelling the Gregorian year as a Hijri year ("2026 AH").
     const view = resolveCalendarView(requestedMode, this.currentHijriYear, this.currentHijriMonth, today);
     this.mode = view.mode;
     this.year = view.year;
     this.month = view.month;
-    if (view.fellBack) {
-      new Notice("Couldn't determine the Hijri month; showing Gregorian months.", 10_000);
-    }
+    if (view.fellBack) new Notice("Couldn't determine the Hijri month; showing Gregorian months.", 10_000);
   }
 
-  /** Change month style while returning the view to the current month in that style. */
   private async selectMode(value: string) {
     this.mode = value as CalendarMode;
     if (this.mode === "gregorian") {
@@ -176,7 +136,6 @@ export class PrayerCalendarModal extends Modal {
     if (this.modalEl.isConnected) void this.render();
   }
 
-  /** Rebuild the modal controls and draw the selected API month. */
   private async render(): Promise<void> {
     const sequence = ++this.loadSequence;
     this.contentEl.empty();
@@ -189,9 +148,6 @@ export class PrayerCalendarModal extends Modal {
       .setValue(this.mode)
       .onChange(value => void this.selectMode(value)));
 
-    // [previous] [month dropdown] [next], aligned to the right. Options span
-    // twelve months either way and re-centre after each jump, so the current
-    // month is always "0".
     const navigation = controls.createDiv({ cls: "salah-calendar-navigation" });
     const previous = navigation.createEl("button", { attr: { "aria-label": "Previous month" } });
     addInlineIcon(previous, "chevron-left");
@@ -227,7 +183,6 @@ export class PrayerCalendarModal extends Modal {
 
     try {
       const entries = await this.loadMonth();
-      // Ignore a slow response after the user navigates to another month or closes the modal.
       if (sequence !== this.loadSequence || !this.contentEl.isConnected) return;
       if (!entries.length) throw new Error("No calendar dates were returned.");
       this.entries = entries;
@@ -241,10 +196,6 @@ export class PrayerCalendarModal extends Modal {
     }
   }
 
-  /**
-   * Keep the grid's six-week footprint while a month loads. Without these
-   * placeholders the empty grid collapses the modal and moves its controls.
-   */
   private renderGridSkeleton(grid: HTMLElement): void {
     this.resetGrid(grid);
     for (let index = 0; index < 42; index++) {
@@ -252,13 +203,11 @@ export class PrayerCalendarModal extends Modal {
     }
   }
 
-  /** Clear the grid and restore its weekday header row. */
   private resetGrid(grid: HTMLElement): void {
     grid.empty();
     for (const day of WEEKDAYS) grid.createDiv({ cls: "salah-calendar-weekday", text: day });
   }
 
-  /** Resolve a month relative to the displayed one, wrapping the year. */
   private targetMonth(amount: number): { year: number; month: number } {
     if (this.mode === "gregorian") {
       const date = new Date(this.year, this.month - 1 + amount, 1);
@@ -268,21 +217,19 @@ export class PrayerCalendarModal extends Modal {
     return { year: Math.floor(absolute / 12), month: modulo(absolute, 12) + 1 };
   }
 
-  /** Move one calendar month, wrapping the year as required. */
   private shiftMonth(amount: number) {
     const target = this.targetMonth(amount);
     this.year = target.year;
     this.month = target.month;
   }
 
-  /** Register the documented calendar shortcuts on this modal's key scope. */
   private registerCalendarKeys(): void {
     const isFormField = (): boolean => {
       const active = this.modalEl.ownerDocument.activeElement as HTMLElement | null;
       return !!active && (active.tagName === "INPUT" || active.tagName === "SELECT" || active.tagName === "TEXTAREA" || active.isContentEditable);
     };
     const bind = (modifiers: Modifier[], key: string, action: () => void): void => {
-      this.scope.register(modifiers, key, (event) => {
+      this.scope.register(modifiers, key, event => {
         if (event.ctrlKey || event.metaKey || event.altKey) return true;
         if (isFormField()) return true;
         event.preventDefault();
@@ -290,17 +237,14 @@ export class PrayerCalendarModal extends Modal {
         return false;
       });
     };
-
     for (const key of ["t", "d"]) bind([], key, () => void this.goToToday());
     bind([], "n", () => void this.jumpToEvent(1));
     bind([], "p", () => void this.jumpToEvent(-1));
     bind([], "s", () => void this.toggleCalendarStyle());
-
     bind(["Shift"], "ArrowRight", () => this.moveMonth(1));
     bind(["Shift"], "ArrowLeft", () => this.moveMonth(-1));
     bind(["Shift"], "l", () => this.moveMonth(1));
     bind(["Shift"], "h", () => this.moveMonth(-1));
-
     bind([], "ArrowLeft", () => this.moveSelection(-1));
     bind([], "ArrowRight", () => this.moveSelection(1));
     bind([], "ArrowUp", () => this.moveSelection(-7));
@@ -316,12 +260,10 @@ export class PrayerCalendarModal extends Modal {
     void this.render();
   }
 
-  /** Switch between Hijri and Gregorian month styles without leaving the calendar. */
   private async toggleCalendarStyle(): Promise<void> {
     await this.selectMode(this.mode === "hijri" ? "gregorian" : "hijri");
   }
 
-  /** Jump to today's cell in the currently selected month style. */
   private async goToToday(): Promise<void> {
     if (this.mode === "hijri") {
       if (!this.currentHijriYear) await this.findCurrentHijriMonth();
@@ -337,10 +279,6 @@ export class PrayerCalendarModal extends Modal {
     this.gridEl?.querySelector<HTMLElement>(".salah-calendar-today")?.click();
   }
 
-  /**
-   * Move the selection by grid steps. The first key press selects today (when
-   * visible) or the first day; later presses move from there.
-   */
   private moveSelection(step: number): void {
     const cells = Array.from(this.gridEl?.querySelectorAll<HTMLElement>(".salah-calendar-day") ?? []);
     if (!cells.length) return;
@@ -359,7 +297,6 @@ export class PrayerCalendarModal extends Modal {
     next.focus();
   }
 
-  /** Reference point for event navigation: selection, today, or the month edge. */
   private referenceHijriDate(direction: 1 | -1): HijriDateRef {
     if (this.selectedEntry) {
       return {
@@ -388,7 +325,6 @@ export class PrayerCalendarModal extends Modal {
     };
   }
 
-  /** Jump to the next or previous special-event day, skipping impossible dates. */
   private async jumpToEvent(direction: 1 | -1): Promise<void> {
     if (!this.entries.length) return;
     try {
@@ -409,7 +345,6 @@ export class PrayerCalendarModal extends Modal {
         reference = target;
         continue;
       }
-
       if (this.mode === "hijri") {
         this.year = target.year;
         this.month = target.month;
@@ -434,11 +369,6 @@ export class PrayerCalendarModal extends Modal {
     return `${GREGORIAN_MONTHS[month - 1]} ${year}`;
   }
 
-  /**
-   * Draw the legend as toggles. Categories are always listed (dimmed when off),
-   * and special days are listed when they occur in the displayed month. A click
-   * updates the same settings used by the Calendar highlights editor.
-   */
   private renderLegend(legend: HTMLElement, entries?: CalendarEntry[]) {
     const highlights = this.settings.calendarHighlights;
     legend.empty();
@@ -460,15 +390,9 @@ export class PrayerCalendarModal extends Modal {
         this.commitHighlights();
       });
     };
-    add("13–15: monthly fast", highlightColor(highlights, "monthly"), highlights.monthly, (value) => {
-      highlights.monthly = value;
-    });
-    add("Mon / Thu: weekly fast", highlightColor(highlights, "weekly"), highlights.weekly, (value) => {
-      highlights.weekly = value;
-    });
-    add("Friday: Jumu'ah", highlightColor(highlights, "jummah"), highlights.jummah, (value) => {
-      highlights.jummah = value;
-    });
+    add("13–15: monthly fast", highlightColor(highlights, "monthly"), highlights.monthly, value => { highlights.monthly = value; });
+    add("Mon / Thu: weekly fast", highlightColor(highlights, "weekly"), highlights.weekly, value => { highlights.weekly = value; });
+    add("Friday: Jumu'ah", highlightColor(highlights, "jummah"), highlights.jummah, value => { highlights.jummah = value; });
     if (!entries) return;
 
     const seen = new Set<string>();
@@ -478,41 +402,31 @@ export class PrayerCalendarModal extends Modal {
         if (seen.has(key)) continue;
         seen.add(key);
         const enabled = highlights.special && isSpecialHighlightEnabled(highlights, definition.id);
-        add(
-          `${definition.name} · ${entry.hijriDay} ${HIJRI_MONTH_NAMES[entry.hijriMonth - 1]}`,
-          highlightColor(highlights, definition.id),
-          enabled,
-          (value) => {
-            if (value) {
-              highlights.special = true;
-              highlights.specialEvents[definition.id] = true;
-            } else {
-              highlights.specialEvents[definition.id] = false;
-            }
-          },
-        );
+        add(`${definition.name} · ${entry.hijriDay} ${HIJRI_MONTH_NAMES[entry.hijriMonth - 1]}`, highlightColor(highlights, definition.id), enabled, value => {
+          if (value) {
+            highlights.special = true;
+            highlights.specialEvents[definition.id] = true;
+          } else {
+            highlights.specialEvents[definition.id] = false;
+          }
+        });
       }
     }
   }
 
-  /** Persist a legend toggle and redraw without refetching the month. */
   private commitHighlights(): void {
     this.onSettingsChange?.();
     const selectedDate = this.selectedEntry?.api.date.gregorian.date;
     if (this.legendEl) this.renderLegend(this.legendEl, this.entries.length ? this.entries : undefined);
     if (this.gridEl && this.detailEl && this.entries.length) {
       this.renderDays(this.gridEl, this.entries, this.detailEl);
-      if (selectedDate) {
-        this.gridEl.querySelector<HTMLElement>(`[data-date="${selectedDate}"]`)?.click();
-      }
+      if (selectedDate) this.gridEl.querySelector<HTMLElement>(`[data-date="${selectedDate}"]`)?.click();
     }
   }
 
-  /** Load a month and apply the configured Hijri offset without relying on API adjustment. */
   private async loadMonth(target?: { mode: CalendarMode; year: number; month: number }): Promise<CalendarEntry[]> {
     const coordinates = this.settings.coordinates;
     if (!coordinates) throw new Error("Set a location in plugin settings to view the calendar.");
-
     const mode = target?.mode ?? this.mode;
     const year = target?.year ?? this.year;
     const month = target?.month ?? this.month;
@@ -532,11 +446,7 @@ export class PrayerCalendarModal extends Modal {
 
     let complete = true;
     let result: CalendarEntry[];
-
     if (mode === "hijri") {
-      // The selected month/year are a Hijri month. With an offset, the Gregorian
-      // days that should display that month are the provider's target Hijri dates
-      // shifted backward by the configured number of days.
       const targetEntries = await this.fetchCalendarMonth("hijriCalendar", year, month);
       if (!offset) {
         result = targetEntries;
@@ -549,9 +459,6 @@ export class PrayerCalendarModal extends Modal {
         for (const item of shiftedDates) {
           if (item.key) needed.add(monthKeyFromDateKey(item.key));
         }
-
-        // Independent months are fetched concurrently. A failed shifted month
-        // leaves the target label in place instead of blanking the whole grid.
         const months = await Promise.all(Array.from(needed, async key => {
           const [targetYear, targetMonth] = key.split("-").map(Number);
           try {
@@ -569,8 +476,6 @@ export class PrayerCalendarModal extends Modal {
         result = relabelHijriMonth(targetEntries, offset, entriesByDate);
       }
     } else {
-      // Gregorian view: keep each day's prayer times, but resolve its Hijri label
-      // from the Gregorian day after applying the configured offset.
       const baseEntries = await this.fetchCalendarMonth("calendar", year, month);
       if (!offset) {
         result = baseEntries;
@@ -580,7 +485,6 @@ export class PrayerCalendarModal extends Modal {
           const key = normalizeCalendarDateKey(shiftGregorianDate(entry.api.date.gregorian.date, offset));
           if (key) needed.add(monthKeyFromDateKey(key));
         }
-
         const labels = new Map<string, HijriLabel>();
         const monthLabels = await Promise.all(Array.from(needed, async key => {
           const [targetYear, targetMonth] = key.split("-").map(Number);
@@ -598,18 +502,10 @@ export class PrayerCalendarModal extends Modal {
         result = relabelGregorianMonth(baseEntries, offset, labels);
       }
     }
-
-    // Degraded results are not cached so a later visit can retry the failed month.
     if (complete) composedMonthCache.set(cacheKey, result);
     return result;
   }
 
-  /**
-   * Fetch one provider URL, retrying the service's intermittent 503 responses.
-   *
-   * `throw: false` keeps the status inspectable; the `.json` getter is read
-   * only on success because it throws on an HTML error page.
-   */
   private async fetchServiceJson<T>(url: string, label: string): Promise<T> {
     return fetchJson<T>(
       async target => {
@@ -629,7 +525,6 @@ export class PrayerCalendarModal extends Modal {
     );
   }
 
-  /** Fetch/cache one provider calendar month with no Hijri adjustment. */
   private async fetchCalendarMonth(endpoint: string, year: number, month: number): Promise<CalendarEntry[]> {
     const query = new URLSearchParams({
       latitude: String(this.settings.coordinates?.latitude),
@@ -651,13 +546,6 @@ export class PrayerCalendarModal extends Modal {
     });
   }
 
-  /**
-   * Fetch only Hijri labels for a Gregorian month.
-   *
-   * The gToH calendar endpoint has no timings payload. Its labels were verified
-   * against the full calendar endpoint across 29/30-day months, year boundaries,
-   * and calculation methods before being used for offset relabelling.
-   */
   private async fetchHijriLabelsMonth(year: number, month: number): Promise<Map<string, HijriLabel>> {
     const key = `${year}/${month}`;
     return hijriLabelCache.load(key, async () => {
@@ -667,7 +555,6 @@ export class PrayerCalendarModal extends Modal {
           "Hijri calendar service",
         );
         if (payload.code !== 200 || !Array.isArray(payload.data)) throw new Error("The Hijri calendar service returned invalid data.");
-
         const labels = new Map<string, HijriLabel>();
         for (const item of payload.data) {
           const dateKey = normalizeCalendarDateKey(item.gregorian.date);
@@ -684,8 +571,6 @@ export class PrayerCalendarModal extends Modal {
         }
         return labels;
       } catch (error) {
-        // Preserve the previous full-calendar behaviour if the lighter endpoint
-        // is unavailable or returns malformed data.
         console.warn("Salah calendar: Hijri label endpoint failed; using the full calendar response.", error);
         const entries = await this.fetchCalendarMonth("calendar", year, month);
         const labels = new Map<string, HijriLabel>();
@@ -698,7 +583,6 @@ export class PrayerCalendarModal extends Modal {
     });
   }
 
-  /** Draw a Monday-first six-week grid with independent highlight categories. */
   private renderDays(grid: HTMLElement, entries: CalendarEntry[], detail: HTMLElement) {
     this.resetGrid(grid);
     const firstDay = entries[0].gregorian.getDay();
@@ -706,7 +590,6 @@ export class PrayerCalendarModal extends Modal {
     const todayKey = this.todayKey();
     let cells = 0;
     for (; cells < mondayFirstOffset; cells++) grid.createDiv({ cls: "salah-calendar-empty" });
-
     for (const entry of entries) {
       cells++;
       const highlights = highlightsForDay(
@@ -736,13 +619,9 @@ export class PrayerCalendarModal extends Modal {
         void this.renderDetails(entry, detail);
       });
     }
-
-    // Always occupy six weeks so the modal height stays stable as months and
-    // loading states change.
     for (; cells < 42; cells++) grid.createDiv({ cls: "salah-calendar-empty" });
   }
 
-  /** Apply the strongest tint, a split tint for overlapping Eid potential, and marker dots. */
   private applyHighlights(cell: HTMLElement, highlights: CalendarHighlight[]): void {
     if (!highlights.length) return;
     const primary = highlights[0];
@@ -750,13 +629,11 @@ export class PrayerCalendarModal extends Modal {
     cell.addClass("salah-calendar-highlight-" + Math.min(4, primary.priority));
     cell.style.setProperty("--salah-highlight-color", primary.color);
     cell.setAttr("title", highlights.map(item => item.label).join(" · "));
-
     if (highlights.some(item => item.id === "last-ten") && highlights.some(item => item.id === "eid-fitr-potential")) {
       cell.addClass("salah-calendar-split");
       cell.style.setProperty("--salah-highlight-a", highlightColor(this.settings.calendarHighlights, "last-ten"));
       cell.style.setProperty("--salah-highlight-b", highlightColor(this.settings.calendarHighlights, "eid-fitr-potential"));
     }
-
     const markers = cell.createSpan({ cls: "salah-calendar-markers" });
     for (const highlight of highlights.slice(0, 4)) {
       const dot = markers.createSpan({ cls: "salah-calendar-marker" });
@@ -765,33 +642,22 @@ export class PrayerCalendarModal extends Modal {
     }
   }
 
-  /** The saved location's civil date, not the device's, so month boundaries agree. */
   private todayParts(): { year: number; month: number; day: number; key: string } {
     const parts = locationDateParts(new Date(), this.timeZone);
-    return {
-      year: parts.year,
-      month: parts.month,
-      day: parts.day,
-      key: `${parts.year}-${parts.month}-${parts.day}`,
-    };
+    return { year: parts.year, month: parts.month, day: parts.day, key: `${parts.year}-${parts.month}-${parts.day}` };
   }
 
-  /** One date key for the whole render pass instead of a `new Date()` per cell. */
   private todayKey(): string {
     return this.todayParts().key;
   }
 
-  /** Apply the same per-prayer offsets used by the daily schedule to calendar details. */
   private adjustedPrayerTime(name: string, value: string): string {
-    const match = /^(\d{1,2}):(\d{2})/.exec(value);
-    if (!match) return value;
-    const base = Number(match[1]) * 60 + Number(match[2]);
-    if (!Number.isInteger(base) || base < 0 || base >= 1440) return value;
+    const base = parseClockMinutes(value);
+    if (base === null) return value;
     const offset = this.settings.prayerTimeOffsets?.[name] || 0;
     return formatTime(base + offset);
   }
 
-  /** Show the selected day prayer times with the same label colors as the schedule modal. */
   private async renderDetails(entry: CalendarEntry, detail: HTMLElement) {
     detail.empty();
     const heading = detail.createEl("h3");
@@ -809,12 +675,10 @@ export class PrayerCalendarModal extends Modal {
       const time = entry.api.timings[name];
       if (time) adjusted.set(name, this.adjustedPrayerTime(name, time));
     }
-    // On Friday Dhuhr remains visible and Jumu'ah is added as a separate row.
     const jumuah = entry.gregorian.getDay() === 5 && this.settings.jumuah.enabled
       ? resolveJumuahTimes(this.settings.jumuah, Array.from(adjusted, ([name, time]) => ({ name, time })))
       : null;
     const usesJumuah = Boolean(jumuah && (jumuah.khutbah || jumuah.iqama));
-
     for (const [name, value] of adjusted) {
       const row = rows.createDiv({ cls: "salah-calendar-time-row" });
       row.createSpan({ cls: `salah-prayer-${name.toLowerCase()}`, text: name });
@@ -827,13 +691,9 @@ export class PrayerCalendarModal extends Modal {
         jumuahRow.createSpan({ text: `${khutbah} [${iqama}]` });
       }
     }
-
     const maghrib = adjusted.get("Maghrib");
     const fajr = adjusted.get("Fajr");
     if (!maghrib || !fajr) return;
-    // The night after Maghrib ends at the following day's Fajr. Cached month
-    // data supplies it for every day except the last; that one fetches the next
-    // month. If the request fails, keep the old same-day fallback.
     const nextFajr = (await this.nextDayFajr(entry)) ?? fajr;
     if (this.selectedEntry !== entry) return;
     const midnight = calculateMidnight(maghrib, nextFajr);
@@ -849,7 +709,6 @@ export class PrayerCalendarModal extends Modal {
     row.createSpan({ text: displayTime(lastThird, this.settings.use24HourTime) });
   }
 
-  /** Fajr from the day after `entry`, using this month or fetching the next one. */
   private async nextDayFajr(entry: CalendarEntry): Promise<string | null> {
     const nextDate = shiftGregorianDate(entry.api.date.gregorian.date, 1);
     const nextKey = normalizeCalendarDateKey(nextDate);
@@ -868,7 +727,6 @@ export class PrayerCalendarModal extends Modal {
   }
 }
 
-/** Positive modulo so negative month arithmetic wraps into 0–11. */
 function modulo(value: number, divisor: number): number {
   return (value % divisor + divisor) % divisor;
 }

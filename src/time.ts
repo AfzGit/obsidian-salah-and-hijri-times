@@ -1,15 +1,23 @@
-import { locationDateParts, zonedDateTimeToInstant } from "./hijri-date";
+import { locationDateParts, locationOffsetMs, zonedDateTimeToInstant } from "./hijri-date";
 
-/** Parse a 24-hour HH:mm value into minutes after midnight. */
 export function parseTime(value: string): number | null {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(value);
-  if (!match) return null;
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
+  const length = value.length;
+  if (length !== 4 && length !== 5) return null;
+  const colon = length - 3;
+  if (value.charCodeAt(colon) !== 58) return null;
+  const hourStart = length === 4 ? 0 : 1;
+  for (let index = 0; index < length; index++) {
+    if (index === colon) continue;
+    const code = value.charCodeAt(index);
+    if (code < 48 || code > 57) return null;
+  }
+  const hour = hourStart === 0
+    ? value.charCodeAt(0) - 48
+    : (value.charCodeAt(0) - 48) * 10 + value.charCodeAt(1) - 48;
+  const minute = (value.charCodeAt(length - 2) - 48) * 10 + value.charCodeAt(length - 1) - 48;
   return hour < 24 && minute < 60 ? hour * 60 + minute : null;
 }
 
-/** Wrap signed minute offsets onto the 24-hour clock. */
 export function formatTime(totalMinutes: number): string {
   const wrapped = (totalMinutes % 1440 + 1440) % 1440;
   const hour = Math.floor(wrapped / 60);
@@ -28,8 +36,12 @@ export function formatClock(totalMinutes: number, use24Hour = false): string {
 
 /** Render a 24-hour clock value using a compact 12-hour label. */
 export function clock(value: string): string {
+  return formatClockText(value, false);
+}
+
+export function formatClockText(value: string, use24Hour: boolean): string {
   const totalMinutes = parseTime(value);
-  return totalMinutes === null ? value : formatClock(totalMinutes, false);
+  return totalMinutes === null ? value : formatClock(totalMinutes, use24Hour);
 }
 
 export interface TimedEvent { name: string; time: string }
@@ -74,14 +86,31 @@ export function nextOccurrenceInstant(eventMinutes: number, now: Date, timeZone?
   );
 }
 
+/** Build a reusable resolver for event wall times against one `now` snapshot. */
+export function createNextOccurrenceResolver(now: Date, timeZone?: string): (eventMinutes: number) => Date {
+  if (!timeZone) return eventMinutes => nextOccurrenceInstant(eventMinutes, now);
+  const nowMs = now.getTime();
+  const wall = locationDateParts(now, timeZone);
+  const nowMinutes = wall.hour * 60 + wall.minute;
+  const baseOffset = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(nowMs / 1000) * 1000;
+  const stableOffset = locationOffsetMs(new Date(nowMs + 26 * 3_600_000), timeZone) === baseOffset;
+  if (!stableOffset) return eventMinutes => nextOccurrenceInstant(eventMinutes, now, timeZone);
+  return eventMinutes => {
+    const dayOffset = eventMinutes <= nowMinutes ? 1 : 0;
+    const targetMs = Date.UTC(wall.year, wall.month - 1, wall.day + dayOffset, Math.floor(eventMinutes / 60), eventMinutes % 60) - baseOffset;
+    return new Date(targetMs);
+  };
+}
+
 /** Find the closest future event using the location's wall clock; invalid events are skipped. */
 export function nextEvent(events: TimedEvent[], now: Date, timeZone?: string): UpcomingEvent | null {
+  const nowMs = now.getTime();
+  const resolveNext = createNextOccurrenceResolver(now, timeZone);
   let nearest: UpcomingEvent | null = null;
   for (const event of events) {
     const minutes = parseTime(event.time);
     if (minutes === null) continue;
-    const eventDate = nextOccurrenceInstant(minutes, now, timeZone);
-    const delta = eventDate.getTime() - now.getTime();
+    const delta = resolveNext(minutes).getTime() - nowMs;
     if (!nearest || delta < nearest.delta) nearest = { ...event, delta };
   }
   return nearest;

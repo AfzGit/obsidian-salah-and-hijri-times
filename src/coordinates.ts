@@ -1,12 +1,10 @@
 import type { Coordinates } from "./types";
 
-/** Validate inclusive WGS84 latitude and longitude bounds. */
 export function validCoordinates(coordinates: Coordinates): boolean {
   return Number.isFinite(coordinates.latitude) && coordinates.latitude >= -90 && coordinates.latitude <= 90 &&
     Number.isFinite(coordinates.longitude) && coordinates.longitude >= -180 && coordinates.longitude <= 180;
 }
 
-/** Fields used from the ipwho.is and ipapi.co responses. */
 export interface IpLocationPayload {
   success?: boolean;
   error?: boolean | string;
@@ -18,13 +16,6 @@ export interface IpLocationPayload {
   country_name?: string;
 }
 
-/**
- * Normalize either IP-location provider response.
- *
- * Missing/null coordinates must not become `0,0` (which is a valid WGS84 point
- * in the Gulf of Guinea), so only finite numbers or non-empty numeric strings
- * are accepted. `0,0` itself is treated as a provider placeholder.
- */
 export function parseIpLocation(data: IpLocationPayload): { coordinates: Coordinates; name: string } {
   const toNumber = (value: unknown): number =>
     typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;

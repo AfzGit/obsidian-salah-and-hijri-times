@@ -1,10 +1,3 @@
-/**
- * New-Hijri-month reminder policy.
- *
- * The reminder appears on day 1 only, never before 03:00, and at most once per
- * Hijri month. Keeping this logic pure makes the boundary conditions testable
- * without timers or network access.
- */
 export function shouldShowHijriMonthReminder(
   hijriNumeric: string,
   hour: number,

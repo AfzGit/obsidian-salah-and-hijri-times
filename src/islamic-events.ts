@@ -1,7 +1,6 @@
 import type { CalendarHighlightSettings } from "./types";
 import { fastingMarkersForWeekday } from "./calendar-data";
 
-/** Full Hijri month names used in reminders and calendar legends. */
 export const HIJRI_MONTH_NAMES = [
   "Muharram",
   "Safar",
@@ -17,18 +16,14 @@ export const HIJRI_MONTH_NAMES = [
   "Dhu al-Hijjah",
 ];
 
-/** JavaScript weekday names, indexed from Sunday. */
 export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export interface SpecialDayDefinition {
-  /** Stable highlight/colour/notification ID shared by related month starts. */
   id: string;
   name: string;
   month: number;
   days: number[];
-  /** Higher values produce a stronger tint and win when highlights overlap. */
   priority: number;
-  /** `first` notifies on the first day of a period; `each` notifies on every listed day. */
   notify: "first" | "each";
   notice: { kind: "day" | "start"; name: string };
 }
@@ -36,12 +31,6 @@ export interface SpecialDayDefinition {
 const daysIn = (first: number, last: number): number[] =>
   Array.from({ length: last - first + 1 }, (_, index) => first + index);
 
-/**
- * Important Hijri dates and periods.
- *
- * Definitions are data, not hard-coded branches in the calendar, so the same
- * rules drive highlighting, the legend, and notifications. Days are inclusive.
- */
 export const SPECIAL_DAYS: SpecialDayDefinition[] = [
   { id: "tasu-a", name: "Tasu'a", month: 1, days: [9], priority: 1, notify: "each", notice: { kind: "day", name: "Tasu'a" } },
   { id: "ashura", name: "Ashura", month: 1, days: [10], priority: 3, notify: "each", notice: { kind: "day", name: "Ashura" } },
@@ -59,7 +48,6 @@ export const SPECIAL_DAYS: SpecialDayDefinition[] = [
   { id: "tashreeq", name: "Days of Tashreeq", month: 12, days: daysIn(11, 13), priority: 2, notify: "first", notice: { kind: "start", name: "The days of Tashreeq" } },
 ];
 
-/** Holy-month IDs share one migration path for the older single toggle. */
 export const HOLY_MONTH_HIGHLIGHT_IDS = [
   "holy-month-muharram",
   "holy-month-rajab",
@@ -67,7 +55,6 @@ export const HOLY_MONTH_HIGHLIGHT_IDS = [
   "holy-month-dhu-al-hijjah",
 ];
 
-/** Unique highlight toggles shown in settings, notifications, and the colour editor. */
 export const SPECIAL_HIGHLIGHT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: "tasu-a", label: "Tasu'a (9 Muharram)" },
   { id: "ashura", label: "Ashura (10 Muharram)" },
@@ -85,7 +72,6 @@ export const SPECIAL_HIGHLIGHT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: "tashreeq", label: "Days of Tashreeq (11–13 Dhu al-Hijjah)" },
 ];
 
-/** Built-in colours; a saved value for the same ID always takes precedence. */
 export const DEFAULT_HIGHLIGHT_COLORS: Record<string, string> = {
   "tasu-a": "#94e2d5",
   ashura: "#cba6f7",
@@ -120,23 +106,14 @@ export interface CalendarHighlight {
   priority: number;
 }
 
-/** Read a saved colour, falling back to the built-in palette. */
 export function highlightColor(settings: CalendarHighlightSettings, id: string): string {
   return settings.colors[id] || DEFAULT_HIGHLIGHT_COLORS[id] || "var(--interactive-accent)";
 }
 
-/** Whether an individual special-day highlight is enabled (missing means on). */
 export function isSpecialHighlightEnabled(settings: CalendarHighlightSettings, id: string): boolean {
   return settings.specialEvents[id] !== false;
 }
 
-/**
- * Precomputed `month-day` lookup.
- *
- * The calendar asks for special days once per cell and the legend asks again
- * per entry; filtering the full definition list on every call added up. Day
- * lists are declared in ascending order, so the first entry is the period start.
- */
 const SPECIAL_DAYS_BY_MONTH_DAY = new Map<string, SpecialDayDefinition[]>();
 for (const definition of SPECIAL_DAYS) {
   for (const day of definition.days) {
@@ -148,34 +125,24 @@ for (const definition of SPECIAL_DAYS) {
 }
 const EMPTY_SPECIAL_DAYS: SpecialDayDefinition[] = [];
 
-/** All special-day definitions for one Hijri day. */
 export function specialDaysForDay(hijriDay: number, hijriMonth: number): SpecialDayDefinition[] {
   return SPECIAL_DAYS_BY_MONTH_DAY.get(`${hijriMonth}-${hijriDay}`) ?? EMPTY_SPECIAL_DAYS;
 }
 
-/** First day of a definition's range; lists are stored in ascending order. */
 export function firstSpecialDay(definition: SpecialDayDefinition): number {
   return definition.days[0];
 }
 
-/** Whether a special-day notification should appear on this day. */
 export function shouldNotifySpecialDay(definition: SpecialDayDefinition, hijriDay: number): boolean {
   return definition.notify === "each" || hijriDay === firstSpecialDay(definition);
 }
 
 export interface HijriDateRef { year: number; month: number; day: number }
 
-/** Order Hijri dates without converting to a Gregorian epoch. */
 export function compareHijriDates(left: HijriDateRef, right: HijriDateRef): number {
   return left.year - right.year || left.month - right.month || left.day - right.day;
 }
 
-/**
- * Find the nearest special-event day strictly after or before a reference date.
- *
- * Period events navigate to their first day only (the same day the notification
- * fires), while single-day events keep their actual date.
- */
 export function findSpecialEventDate(reference: HijriDateRef, direction: 1 | -1): HijriDateRef | null {
   let nearest: HijriDateRef | null = null;
   for (const definition of SPECIAL_DAYS) {
@@ -197,7 +164,6 @@ export function findSpecialEventDate(reference: HijriDateRef, direction: 1 | -1)
   return nearest;
 }
 
-/** Sentence used by the daily calendar-event notice. */
 export function specialDayNotice(definition: SpecialDayDefinition, hijriDay: number, monthName: string): string {
   const date = `${hijriDay} ${monthName}`;
   if (definition.id === "eid-fitr-potential") return `Today may be Eid al-Fitr (${date}).`;
@@ -205,13 +171,6 @@ export function specialDayNotice(definition: SpecialDayDefinition, hijriDay: num
   return `Today is ${definition.notice.name} (${date}).`;
 }
 
-/**
- * Highlights for one calendar cell.
- *
- * Fasting categories, Jumu'ah, custom weekdays, and special days are independent
- * so any combination can be enabled. The result is sorted by priority so the
- * strongest highlight supplies the main tint.
- */
 export function highlightsForDay(
   day: { hijriDay: number; hijriMonth: number; weekday: number },
   settings: CalendarHighlightSettings,

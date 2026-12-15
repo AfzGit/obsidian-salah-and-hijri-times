@@ -12,8 +12,6 @@ export interface GeocodedPlace {
 
 type GeocodingResponse = { results?: GeocodedPlace[] };
 
-/** Search Open-Meteo's GeoNames-backed geocoding service and return selectable places. */
-/** Searchable place picker; sequence numbers discard stale results after newer input. */
 export class LocationSearchModal extends SuggestModal<GeocodedPlace> {
   private searchVersion = 0;
   private debounceTimer = 0;
@@ -25,10 +23,6 @@ export class LocationSearchModal extends SuggestModal<GeocodedPlace> {
     this.emptyStateText = "Type at least two characters to search.";
   }
 
-  /**
-   * Trailing debounce for input. Starting a newer query resolves the previous
-   * wait immediately so superseded `getSuggestions()` calls cannot pile up.
-   */
   private waitForDebounce(): Promise<void> {
     if (this.debounceTimer) window.clearTimeout(this.debounceTimer);
     this.resolveDebounce?.();
@@ -42,7 +36,6 @@ export class LocationSearchModal extends SuggestModal<GeocodedPlace> {
     });
   }
 
-  /** Debounce the remote search, then validate its results before displaying them. */
   async getSuggestions(query: string): Promise<GeocodedPlace[]> {
     const term = query.trim();
     const version = ++this.searchVersion;
