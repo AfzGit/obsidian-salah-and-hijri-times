@@ -55,6 +55,7 @@ export class LruCache<K, V> {
 export class RequestCache<K, V> {
   private readonly cache: LruCache<K, V>;
   private readonly pending = new Map<K, Promise<V>>();
+  private readonly generations = new Map<K, number>();
 
   constructor(capacity: number) {
     this.cache = new LruCache<K, V>(capacity);
@@ -72,18 +73,28 @@ export class RequestCache<K, V> {
     return this.cache.get(key);
   }
 
-  async load(key: K, loader: () => Promise<V>): Promise<V> {
+  load(key: K, loader: () => Promise<V>): Promise<V> {
     const cached = this.cache.get(key);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) return Promise.resolve(cached);
     const inFlight = this.pending.get(key);
     if (inFlight) return inFlight;
+    return this.start(key, loader);
+  }
+
+  loadFresh(key: K, loader: () => Promise<V>): Promise<V> {
+    return this.start(key, loader);
+  }
+
+  private start(key: K, loader: () => Promise<V>): Promise<V> {
+    const generation = (this.generations.get(key) ?? 0) + 1;
+    this.generations.set(key, generation);
     const request = (async (): Promise<V> => {
       try {
         const value = await loader();
-        this.cache.set(key, value);
+        if (this.generations.get(key) === generation) this.cache.set(key, value);
         return value;
       } finally {
-        this.pending.delete(key);
+        if (this.generations.get(key) === generation) this.pending.delete(key);
       }
     })();
     this.pending.set(key, request);

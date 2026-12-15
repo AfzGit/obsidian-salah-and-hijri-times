@@ -86,31 +86,43 @@ export function nextOccurrenceInstant(eventMinutes: number, now: Date, timeZone?
   );
 }
 
-/** Build a reusable resolver for event wall times against one `now` snapshot. */
-export function createNextOccurrenceResolver(now: Date, timeZone?: string): (eventMinutes: number) => Date {
-  if (!timeZone) return eventMinutes => nextOccurrenceInstant(eventMinutes, now);
+function createNextOccurrenceMsResolver(now: Date, timeZone?: string): (eventMinutes: number) => number {
   const nowMs = now.getTime();
+  if (!timeZone) {
+    return eventMinutes => {
+      const eventDate = new Date(now);
+      eventDate.setHours(Math.floor(eventMinutes / 60), eventMinutes % 60, 0, 0);
+      if (eventDate.getTime() <= nowMs) eventDate.setDate(eventDate.getDate() + 1);
+      return eventDate.getTime();
+    };
+  }
   const wall = locationDateParts(now, timeZone);
   const nowMinutes = wall.hour * 60 + wall.minute;
   const baseOffset = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(nowMs / 1000) * 1000;
   const stableOffset = locationOffsetMs(new Date(nowMs + 26 * 3_600_000), timeZone) === baseOffset;
-  if (!stableOffset) return eventMinutes => nextOccurrenceInstant(eventMinutes, now, timeZone);
+  if (!stableOffset) return eventMinutes => nextOccurrenceInstant(eventMinutes, now, timeZone).getTime();
+  const baseDayMs = Date.UTC(wall.year, wall.month - 1, wall.day) - baseOffset;
   return eventMinutes => {
     const dayOffset = eventMinutes <= nowMinutes ? 1 : 0;
-    const targetMs = Date.UTC(wall.year, wall.month - 1, wall.day + dayOffset, Math.floor(eventMinutes / 60), eventMinutes % 60) - baseOffset;
-    return new Date(targetMs);
+    return baseDayMs + dayOffset * 86_400_000 + eventMinutes * 60_000;
   };
+}
+
+/** Build a reusable resolver for event wall times against one `now` snapshot. */
+export function createNextOccurrenceResolver(now: Date, timeZone?: string): (eventMinutes: number) => Date {
+  const resolveMs = createNextOccurrenceMsResolver(now, timeZone);
+  return eventMinutes => new Date(resolveMs(eventMinutes));
 }
 
 /** Find the closest future event using the location's wall clock; invalid events are skipped. */
 export function nextEvent(events: TimedEvent[], now: Date, timeZone?: string): UpcomingEvent | null {
   const nowMs = now.getTime();
-  const resolveNext = createNextOccurrenceResolver(now, timeZone);
+  const resolveNext = createNextOccurrenceMsResolver(now, timeZone);
   let nearest: UpcomingEvent | null = null;
   for (const event of events) {
     const minutes = parseTime(event.time);
     if (minutes === null) continue;
-    const delta = resolveNext(minutes).getTime() - nowMs;
+    const delta = resolveNext(minutes) - nowMs;
     if (!nearest || delta < nearest.delta) nearest = { ...event, delta };
   }
   return nearest;

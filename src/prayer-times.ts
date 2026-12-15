@@ -3,6 +3,7 @@ import { fetchJson } from "./http";
 import type { Settings, Schedule } from "./types";
 import { formatTime, parseTime } from "./time";
 import { nightTimeFromMinutes } from "./calendar-data";
+import { RequestCache } from "./calendar-cache";
 import { dateAtLocation, hijriAdjustmentForNow, minutesAtLocation, shiftGregorianDate } from "./hijri-date";
 import { HIJRI_MONTH_NAMES } from "./islamic-events";
 
@@ -27,14 +28,38 @@ type HijriResponse = {
 };
 
 const PRAYER_NAMES = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"] as const;
+const responseCache = new RequestCache<string, unknown>(48);
+const timeZoneValidation = new Map<string, string | null>();
+const timeZoneByPlace = new Map<string, string>();
 
 function validTimeZone(value: string | undefined): string | undefined {
   if (!value) return undefined;
+  const cached = timeZoneValidation.get(value);
+  if (cached !== undefined) return cached ?? undefined;
+  let valid: string | null = null;
   try {
     new Intl.DateTimeFormat("en-GB", { timeZone: value });
-    return value;
-  } catch {
-    return undefined;
+    valid = value;
+  } catch { /* An invalid timezone falls back to the device clock. */ }
+  timeZoneValidation.set(value, valid);
+  if (timeZoneValidation.size > 16) {
+    const oldest = timeZoneValidation.keys().next();
+    if (!oldest.done) timeZoneValidation.delete(oldest.value);
+  }
+  return valid ?? undefined;
+}
+
+function placeKey(settings: Settings): string {
+  const coordinates = settings.coordinates!;
+  return `${coordinates.latitude}|${coordinates.longitude}`;
+}
+
+function rememberTimeZone(settings: Settings, timeZone: string): void {
+  const key = placeKey(settings);
+  timeZoneByPlace.set(key, timeZone);
+  if (timeZoneByPlace.size > 16) {
+    const oldest = timeZoneByPlace.keys().next();
+    if (!oldest.done) timeZoneByPlace.delete(oldest.value);
   }
 }
 
@@ -77,10 +102,14 @@ async function requestJson<T>(url: URL, label: string): Promise<T> {
 }
 
 /** Fetch a date, retrying the service's intermittent 503 responses. */
-async function requestSchedule(url: URL): Promise<PrayerResponse> {
-  const payload = await requestJson<PrayerResponse>(url, "Prayer service");
-  if (payload.code !== 200) throw new Error("No prayer timings returned.");
-  return payload;
+async function requestSchedule(url: URL, forceRefresh = false): Promise<PrayerResponse> {
+  const key = url.toString();
+  const loader = async (): Promise<PrayerResponse> => {
+    const payload = await requestJson<PrayerResponse>(url, "Prayer service");
+    if (payload.code !== 200) throw new Error("No prayer timings returned.");
+    return payload;
+  };
+  return (forceRefresh ? responseCache.loadFresh(key, loader) : responseCache.load(key, loader)) as Promise<PrayerResponse>;
 }
 
 /**
@@ -90,37 +119,52 @@ async function requestSchedule(url: URL): Promise<PrayerResponse> {
  * dates, and calculation methods. If the lighter endpoint is unavailable, the
  * original timings request is used so the schedule never loses its Hijri date.
  */
-async function requestHijriConversion(date: string, settings: Settings): Promise<HijriDate> {
+async function requestHijriConversion(date: string, settings: Settings, forceRefresh = false): Promise<HijriDate> {
   const url = new URL(`https://api.aladhan.com/v1/gToH/${date}`);
   try {
-    const payload = await requestJson<HijriResponse>(url, "Hijri service");
-    if (payload.code !== 200 || !payload.data?.hijri) throw new Error("No Hijri date returned.");
-    return payload.data.hijri;
+    const key = url.toString();
+    const loader = async (): Promise<HijriDate> => {
+      const payload = await requestJson<HijriResponse>(url, "Hijri service");
+      if (payload.code !== 200 || !payload.data?.hijri) throw new Error("No Hijri date returned.");
+      return payload.data.hijri;
+    };
+    const request = forceRefresh ? responseCache.loadFresh(key, loader) : responseCache.load(key, loader);
+    return await (request as Promise<HijriDate>);
   } catch (error) {
     console.warn("Salah & Hijri Times: lightweight Hijri conversion failed; retrying with prayer timings.", error);
-    return (await requestSchedule(scheduleUrl(date, settings))).data.date.hijri;
+    return (await requestSchedule(scheduleUrl(date, settings), forceRefresh)).data.date.hijri;
   }
 }
 
-export async function loadFajrMinutes(settings: Settings, date: string): Promise<number | null> {
-  const payload = await requestSchedule(scheduleUrl(date, settings));
+export async function loadFajrMinutes(settings: Settings, date: string, forceRefresh = false): Promise<number | null> {
+  const payload = await requestSchedule(scheduleUrl(date, settings), forceRefresh);
   const base = parseTime(payload.data.timings.Fajr);
   if (base === null) return null;
   const offset = settings.prayerTimeOffsets?.Fajr || 0;
   return ((base + offset) % 1440 + 1440) % 1440;
 }
 
-export async function loadSchedule(settings: Settings, now = new Date()): Promise<Schedule> {
+export interface LoadScheduleOptions {
+  forceRefresh?: boolean;
+  timeZoneHint?: string;
+}
+
+export async function loadSchedule(settings: Settings, now = new Date(), options: LoadScheduleOptions = {}): Promise<Schedule> {
   if (!settings.coordinates) throw new Error("Set location in plugin settings.");
-  const date = `${now.getDate()}-${now.getMonth() + 1}-${now.getFullYear()}`;
-  let payload = await requestSchedule(scheduleUrl(date, settings));
+  const forceRefresh = options.forceRefresh ?? false;
+  const deviceDate = `${now.getDate()}-${now.getMonth() + 1}-${now.getFullYear()}`;
+  const timeZoneHint = validTimeZone(options.timeZoneHint) ?? timeZoneByPlace.get(placeKey(settings));
+  const requestedDate = timeZoneHint ? dateAtLocation(now, timeZoneHint) : deviceDate;
+  let payload = await requestSchedule(scheduleUrl(requestedDate, settings), forceRefresh);
   // The API determines timezone from coordinates. If device and location are on
   // different calendar days, refetch using the location's date before using timings.
-  const timeZone = validTimeZone(payload.data.meta?.timezone || payload.data.meta?.timezonestring);
+  let timeZone = validTimeZone(payload.data.meta?.timezone || payload.data.meta?.timezonestring) ?? timeZoneHint;
   const locationDate = dateAtLocation(now, timeZone);
-  if (locationDate !== date) {
-    payload = await requestSchedule(scheduleUrl(locationDate, settings));
+  if (locationDate !== requestedDate) {
+    payload = await requestSchedule(scheduleUrl(locationDate, settings), forceRefresh);
+    timeZone = validTimeZone(payload.data.meta?.timezone || payload.data.meta?.timezonestring) ?? timeZone;
   }
+  if (timeZone) rememberTimeZone(settings, timeZone);
 
   const timings = payload.data.timings;
   const adjusted = new Map<string, { time: string; minutes: number | null }>();
@@ -139,7 +183,7 @@ export async function loadSchedule(settings: Settings, now = new Date()): Promis
   // the converted Hijri date for a shifted Gregorian day works consistently while the
   // prayer rows continue to use timings from the actual location-local date.
   const hijriPromise = hijriDayOffset !== 0
-    ? requestHijriConversion(shiftGregorianDate(locationDate, hijriDayOffset), settings)
+    ? requestHijriConversion(shiftGregorianDate(locationDate, hijriDayOffset), settings, forceRefresh)
     : Promise.resolve(payload.data.date.hijri);
 
   // Maghrib is the sunset prayer and is the only evening prayer row.
@@ -157,7 +201,7 @@ export async function loadSchedule(settings: Settings, now = new Date()): Promis
   // Maghrib and ends at tomorrow's Fajr; this request is independent of the
   // Hijri conversion above, so both run concurrently.
   const nextFajrPromise: Promise<number> = maghrib !== null && fajr !== null
-    ? loadFajrMinutes(settings, shiftGregorianDate(locationDate, 1)).then(value => value ?? fajr).catch((error: unknown) => {
+    ? loadFajrMinutes(settings, shiftGregorianDate(locationDate, 1), forceRefresh).then(value => value ?? fajr).catch((error: unknown) => {
       console.warn("Salah & Hijri Times: couldn't fetch tomorrow's Fajr; using today's for midnight.", error);
       return fajr;
     })

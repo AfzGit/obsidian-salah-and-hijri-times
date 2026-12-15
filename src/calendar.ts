@@ -26,9 +26,11 @@ type HijriCalendarResponse = {
 
 const GREGORIAN_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const responseCache = new RequestCache<string, CalendarEntry[]>(24);
-const hijriLabelCache = new RequestCache<string, Map<string, HijriLabel>>(24);
-const composedMonthCache = new LruCache<string, CalendarEntry[]>(24);
+const CALENDAR_CACHE_MONTHS = 48;
+const PREFETCH_DELAY_MS = 250;
+const responseCache = new RequestCache<string, CalendarEntry[]>(CALENDAR_CACHE_MONTHS);
+const hijriLabelCache = new RequestCache<string, Map<string, HijriLabel>>(CALENDAR_CACHE_MONTHS);
+const composedMonthCache = new LruCache<string, CalendarEntry[]>(CALENDAR_CACHE_MONTHS);
 
 function parseClockMinutes(value: string): number | null {
   const match = /^(\d{1,2}):(\d{2})/.exec(value);
@@ -54,6 +56,8 @@ export class PrayerCalendarModal extends Modal {
   private legendEl: HTMLElement | null = null;
   private gridEl: HTMLElement | null = null;
   private detailEl: HTMLElement | null = null;
+  private prefetchTimer = 0;
+  private readonly prefetching = new Set<string>();
 
   constructor(
     app: App,
@@ -83,6 +87,13 @@ export class PrayerCalendarModal extends Modal {
       await this.findCurrentHijriMonth();
     }
     if (this.modalEl.isConnected) void this.render();
+  }
+
+  onClose(): void {
+    window.clearTimeout(this.prefetchTimer);
+    this.prefetchTimer = 0;
+    this.prefetching.clear();
+    super.onClose();
   }
 
   private seedHijriMonth(numericDate?: string) {
@@ -137,6 +148,8 @@ export class PrayerCalendarModal extends Modal {
   }
 
   private async render(): Promise<void> {
+    window.clearTimeout(this.prefetchTimer);
+    this.prefetchTimer = 0;
     const sequence = ++this.loadSequence;
     this.contentEl.empty();
     this.selectedEntry = null;
@@ -188,11 +201,56 @@ export class PrayerCalendarModal extends Modal {
       this.entries = entries;
       this.renderLegend(legend, entries);
       this.renderDays(grid, entries, detail);
+      this.schedulePrefetch();
     } catch (error) {
       if (sequence !== this.loadSequence || !this.contentEl.isConnected) return;
       this.entries = [];
       detail.setText(error instanceof Error ? error.message : "Unable to load this calendar month.");
       console.warn("Salah calendar could not be loaded.", error);
+    }
+  }
+
+  private schedulePrefetch(): void {
+    window.clearTimeout(this.prefetchTimer);
+    this.prefetchTimer = window.setTimeout(() => {
+      this.prefetchTimer = 0;
+      if (this.modalEl.isConnected) void this.prefetchNeighbors();
+    }, PREFETCH_DELAY_MS);
+  }
+
+  private async prefetchNeighbors(): Promise<void> {
+    const mode = this.mode;
+    const targets = [-1, 1].map(amount => {
+      const target = this.targetMonth(amount);
+      return { mode, year: target.year, month: target.month };
+    });
+    for (const target of targets) {
+      if (!this.modalEl.isConnected) return;
+      await this.prefetchMonth(target);
+    }
+  }
+
+  private async prefetchMonth(target: { mode: CalendarMode; year: number; month: number }): Promise<void> {
+    const coordinates = this.settings.coordinates;
+    if (!coordinates) return;
+    const key = calendarMonthCacheKey({
+      mode: target.mode,
+      year: target.year,
+      month: target.month,
+      offset: this.settings.hijriOffset || 0,
+      latitude: coordinates.latitude,
+      longitude: coordinates.longitude,
+      method: this.settings.calculationMethod,
+      latitudeAdjustmentMethod: this.settings.latitudeAdjustmentMethod,
+    });
+    if (composedMonthCache.peek(key) !== undefined || this.prefetching.has(key)) return;
+    this.prefetching.add(key);
+    try {
+      await this.loadMonth(target);
+    } catch (error) {
+      console.debug("Salah calendar could not prefetch an adjacent month.", error);
+    } finally {
+      this.prefetching.delete(key);
     }
   }
 

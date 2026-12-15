@@ -12,6 +12,7 @@ import {
 } from "obsidian";
 import type { IconName, SettingDefinitionItem } from "obsidian";
 import type {
+  Coordinates,
   EventNotificationRule,
   IqamaRule,
   JumuahRule,
@@ -198,6 +199,10 @@ function eventNotificationKey(event: Pick<TimelineEvent, "kind" | "name">): stri
   return event.kind + "|" + event.name;
 }
 
+function sameCoordinates(left: Coordinates, right: Coordinates): boolean {
+  return Math.abs(left.latitude - right.latitude) < 1e-6 && Math.abs(left.longitude - right.longitude) < 1e-6;
+}
+
 export default class SalahPlugin extends Plugin {
   settings: Settings = DEFAULTS;
   schedule: Schedule | null = null;
@@ -214,6 +219,8 @@ export default class SalahPlugin extends Plugin {
   private refreshFailureNotified = false;
   private settingsRevision = 0;
   private eventsCache: { schedule: Schedule; revision: number; events: TimelineEvent[] } | null = null;
+  private tooltipCache: { schedule: Schedule; revision: number; text: string } | null = null;
+  private scheduleCoordinates: Coordinates | null = null;
   private lastStatusTooltip = "";
   private unloaded = false;
   private dayRefreshKey = "";
@@ -335,6 +342,7 @@ export default class SalahPlugin extends Plugin {
     window.clearTimeout(this.refreshDebounceTimer);
     this.refreshDebounceTimer = 0;
     this.eventsCache = null;
+    this.tooltipCache = null;
     this.settingsWriter?.dispose().catch((error: unknown) => {
       console.error("Salah & Hijri Times: couldn't flush pending settings.", error);
     });
@@ -364,6 +372,7 @@ export default class SalahPlugin extends Plugin {
       return false;
     }
     this.schedule = cached.schedule;
+    this.scheduleCoordinates = { ...cached.coordinates };
     this.tick();
     return true;
   }
@@ -380,6 +389,7 @@ export default class SalahPlugin extends Plugin {
       this.settings.coordinates = result.coordinates;
       this.settings.locationName = result.name;
       this.settings.cachedSchedule = null;
+      this.scheduleCoordinates = null;
       this.settingsRevision++;
       await this.flushSettings();
       await this.refreshSchedule();
@@ -421,7 +431,7 @@ export default class SalahPlugin extends Plugin {
     }
     this.cancelQueuedRefresh();
     await this.flushSettings();
-    if (await this.refreshSchedule(false)) new Notice("Prayer and Hijri times refreshed.", 10_000);
+    if (await this.refreshSchedule(false, true)) new Notice("Prayer and Hijri times refreshed.", 10_000);
   }
 
   async setLocation(coordinates: { latitude: number; longitude: number }, name: string): Promise<void> {
@@ -435,6 +445,7 @@ export default class SalahPlugin extends Plugin {
     this.settings.coordinates = coordinates;
     this.settings.locationName = name || "Manual location";
     this.settings.cachedSchedule = null;
+    this.scheduleCoordinates = null;
     this.settingsRevision++;
     await this.flushSettings();
     await this.refreshSchedule();
@@ -491,12 +502,12 @@ export default class SalahPlugin extends Plugin {
     this.refreshDebounceTimer = 0;
   }
 
-  private refreshIfDayChanged(): void {
+  private refreshIfDayChanged(now = new Date()): void {
     const schedule = this.schedule;
     if (!schedule || this.unloaded) return;
     const loadedDate = schedule.localDate ?? this.settings.cachedSchedule?.locationDate;
     if (!loadedDate) return;
-    const today = dateAtLocation(new Date(), schedule.timezone);
+    const today = dateAtLocation(now, schedule.timezone);
     if (today === loadedDate || this.dayRefreshKey === today) return;
     this.dayRefreshKey = today;
     void this.refreshSchedule(false);
@@ -510,17 +521,21 @@ export default class SalahPlugin extends Plugin {
     );
   }
 
-  async refreshSchedule(announceRecovery = true): Promise<boolean> {
+  async refreshSchedule(announceRecovery = true, forceRefresh = false): Promise<boolean> {
     const coordinates = this.settings.coordinates;
     if (!coordinates) return false;
     window.clearTimeout(this.refreshRetryTimer);
     this.refreshRetryTimer = 0;
     const sequence = ++this.scheduleRefreshSequence;
     const settings: Settings = { ...this.settings, coordinates: { ...coordinates } };
+    const timeZoneHint = this.scheduleCoordinates && sameCoordinates(this.scheduleCoordinates, coordinates)
+      ? this.schedule?.timezone
+      : undefined;
     try {
-      const schedule = await loadSchedule(settings);
+      const schedule = await loadSchedule(settings, new Date(), { forceRefresh, timeZoneHint });
       if (this.unloaded || sequence !== this.scheduleRefreshSequence) return false;
       this.schedule = schedule;
+      this.scheduleCoordinates = { ...coordinates };
       this.settings.cachedSchedule = {
         schedule,
         fetchedAt: Date.now(),
@@ -530,6 +545,7 @@ export default class SalahPlugin extends Plugin {
         latitudeAdjustmentMethod: settings.latitudeAdjustmentMethod,
       };
       this.eventsCache = null;
+      this.tooltipCache = null;
       this.settingsWriter.schedule();
       this.tick();
       this.armRefreshTimer();
@@ -566,17 +582,17 @@ export default class SalahPlugin extends Plugin {
 
   tick(): void {
     if (this.unloaded) return;
-    this.refreshIfDayChanged();
-    this.renderStatus();
-    this.checkNotifications();
-    this.checkHijriMonthReminder();
+    const now = new Date();
+    this.refreshIfDayChanged(now);
+    this.renderStatus(now);
+    this.checkNotifications(now);
+    this.checkHijriMonthReminder(now);
     window.clearTimeout(this.minuteTimer);
     this.minuteTimer = window.setTimeout(() => this.tick(), 60_000 - Date.now() % 60_000 + 50);
   }
 
-  checkNotifications(): void {
+  checkNotifications(now = new Date()): void {
     if (!this.schedule || !this.settings.notificationsEnabled) return;
-    const now = new Date();
     const timeZone = this.schedule.timezone;
     const nowDateKey = locationDateKey(now, timeZone);
     const nowMinute = minutesAtLocation(now, timeZone);
@@ -638,11 +654,11 @@ export default class SalahPlugin extends Plugin {
     }
   }
 
-  private checkHijriMonthReminder(): void {
+  private checkHijriMonthReminder(now = new Date()): void {
     if (!this.schedule) return;
     const key = shouldShowHijriMonthReminder(
       this.schedule.hijriNumeric,
-      Math.floor(minutesAtLocation(new Date(), this.schedule.timezone) / 60),
+      Math.floor(minutesAtLocation(now, this.schedule.timezone) / 60),
       this.settings.newHijriMonthReminder,
       this.settings.lastHijriMonthReminderKey,
     );
@@ -736,14 +752,14 @@ export default class SalahPlugin extends Plugin {
     }
   }
 
-  renderStatus(): void {
+  renderStatus(now = new Date()): void {
     if (!this.statusBar) return;
     if (!this.schedule) {
       this.showStatusMessage("Salah: set location");
       return;
     }
     const events = this.getConfiguredEvents();
-    const next = nextEvent(events, new Date(), this.schedule.timezone);
+    const next = nextEvent(events, now, this.schedule.timezone);
     if (!next) {
       this.showStatusMessage("Salah: no upcoming time");
       return;
@@ -754,7 +770,14 @@ export default class SalahPlugin extends Plugin {
     if (minutesLeft <= this.settings.countdownRedMinutes) color = this.settings.countdownRedColor;
     else if (minutesLeft < this.settings.countdownNormalMinutes) color = this.settings.countdownOrangeColor;
     renderStatusTemplate(this.statusBar, template, next, this.schedule, color, this.settings.use24HourTime);
-    const tooltip = scheduleLines(this.schedule, events, this.settings).join("\n");
+    const cachedTooltip = this.tooltipCache;
+    let tooltip: string;
+    if (cachedTooltip && cachedTooltip.schedule === this.schedule && cachedTooltip.revision === this.settingsRevision) {
+      tooltip = cachedTooltip.text;
+    } else {
+      tooltip = scheduleLines(this.schedule, events, this.settings).join("\n");
+      this.tooltipCache = { schedule: this.schedule, revision: this.settingsRevision, text: tooltip };
+    }
     if (tooltip !== this.lastStatusTooltip) {
       this.statusBar.title = tooltip;
       this.lastStatusTooltip = tooltip;

@@ -633,6 +633,26 @@ describe("calendar cache and shifted dates", () => {
     assert.deepEqual(retried, [7]);
   });
 
+  it("bypasses cached values on a fresh request and keeps the newest response", async () => {
+    const cache = new RequestCache<string, number[]>(4);
+    let calls = 0;
+    assert.deepEqual(await cache.load("day", async () => { calls++; return [1]; }), [1]);
+    assert.deepEqual(await cache.load("day", async () => { calls++; return [2]; }), [1]);
+    assert.equal(calls, 1);
+    assert.deepEqual(await cache.loadFresh("day", async () => { calls++; return [3]; }), [3]);
+    assert.equal(calls, 2);
+    assert.deepEqual(await cache.load("day", async () => { calls++; return [4]; }), [3]);
+    assert.equal(calls, 2);
+
+    let release!: (value: number[]) => void;
+    const stale = cache.load("race", () => new Promise<number[]>(resolve => { release = resolve; }));
+    const fresh = cache.loadFresh("race", async () => [5]);
+    assert.deepEqual(await fresh, [5]);
+    release([0]);
+    assert.deepEqual(await stale, [0]);
+    assert.deepEqual(cache.get("race"), [5]);
+  });
+
   it("normalizes padded and unpadded dates and rejects impossible days", () => {
     assert.equal(normalizeCalendarDateKey("1-3-2026"), "2026-3-1");
     assert.equal(normalizeCalendarDateKey("01-03-2026"), "2026-3-1");
