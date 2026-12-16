@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0
+
+- Greatly sped up countdown and next-prayer calculations by caching timezone offsets, parsing clock values faster, and reusing one time resolver per update.
+- Cached prayer times, Hijri conversions, and tomorrow's Fajr in memory for the session, so periodic refreshes and setting changes reuse them instead of contacting the service again. **Refresh all prayer and Hijri times now** still fetches fresh data.
+- Remembered the location timezone and reused the saved or restored schedule as a hint, avoiding an extra first request when the device and prayer location are on different calendar dates.
+- Expanded the calendar cache and started prefetching the previous and next months after a month finishes loading, making month navigation faster.
+- Ran the independent Hijri conversion and tomorrow's Fajr requests concurrently during a schedule refresh.
+- Shared one time snapshot across each minute update, cached the status-bar tooltip with the event list, and avoided temporary objects in next-event calculations.
+- Cleaned up the source by removing duplicated helpers and outdated comments while keeping existing behavior and features.
+- Rewrote the README in plain language and moved detailed reference material into `docs/details.md`.
+- Added the official `eslint-plugin-obsidianmd` check to the release workflow so tagged releases are linted before publishing.
+
 ## 1.3.3
 
 - Retried prayer-time and calendar requests when the prayer service answers a temporary 503, instead of giving up on the first failure.
