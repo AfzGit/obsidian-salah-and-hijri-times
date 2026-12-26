@@ -1,73 +1,36 @@
 ---
 name: Commit, push, bump, release, and copy to vault
-description: "Bump the patch version, update the CHANGELOG, verify, commit, push to GitHub and Forgejo, publish a GitHub release by pushing the version tag, then copy the build into the local Obsidian vault."
+description: "Bump the patch version, update CHANGELOG, verify, commit, push to GitHub and Forgejo, publish a GitHub release by pushing the version tag, then copy the build into the local Obsidian vault."
 metadata:
   opencode/autoinvoke: false
 ---
 
 # Commit, push, bump, release, and copy to vault
 
-Two different actions are often both called "deploy". Keep them apart:
+**Release** publishes a GitHub Release by pushing tag `<version>` to `origin`; **copy to vault** only copies files locally. Never call the vault copy a deploy or a release.
 
-- **Release** — publish on GitHub Releases by pushing tag `<version>`. `.github/workflows/release.yml` runs tests and the build, then attaches `main.js`, `manifest.json`, and `styles.css`.
-- **Copy to vault** — copy the build into the local Obsidian vault. This publishes nothing and is not a release.
-
-Never call the vault copy a deploy or a release.
-
-## 1. Bump the patch version
-
-```powershell
-npm run bump:patch
-```
-
-It updates `manifest.json`, `package.json`, `package-lock.json`, and `versions.json`. Read the new version from `manifest.json`.
-
-## 2. Update CHANGELOG.md (required)
-
-`npm run bump:patch` never touches `CHANGELOG.md`; updating it is this skill's job. Add a section directly under `# Changelog`:
-
-```md
-## <new version>
-
-- <user-visible change>
-```
-
-- This section becomes the GitHub release notes, so it must exist and be non-empty.
-- **Scope:** every notable change since the previous release tag, including commits made after that release and uncommitted work still in the tree. Find the previous tag with `git describe --tags --abbrev=0`; gather commits with `git log --oneline <tag>..HEAD`, and pending work with `git status --short` and `git diff`.
-- Read the existing sections first. Do not repeat a bullet an earlier version already lists; if a notable change was missed, add it here.
-- One bullet per notable change, ordered by importance rather than commit order. Skip pure internal refactors unless they change behavior or dependencies.
-- Match the existing style: sentence case, one line per bullet.
-- The tag pushed later must equal the manifest version exactly, with no `v` prefix.
-
-## 3. Verify
-
-Run these in order and stop at the first failure:
-
-1. `npm run lint:obsidian`
-2. `npm run build`
-3. `npm test`
-4. `node release-notes.mjs` — must print the new changelog section and exit zero before tagging.
-
-The release workflow reruns tests and the build on the tag, and it extracts the changelog section for the notes. A green local run is the only thing that keeps the release from failing.
-
-## 4. Commit
-
-- Stage the four version files, `CHANGELOG.md`, and the code changes. Never stage `main.js`.
-- Subject: `Release <new version>` unless the user gave another message.
-
-## 5. Push branches
+1. Bump and changelog:
+   - Run `npm run bump:patch`; read the new version from `manifest.json`.
+   - Add a non-empty `## <version>` section under `# Changelog` covering every notable change since the previous release tag (`git describe --tags --abbrev=0`, `git log --oneline <tag>..HEAD`, `git status --short`, `git diff`). Sentence-case bullets ordered by importance, no duplicates from earlier sections, skip pure internal refactors.
+   - `npm run verify` and `node release-notes.mjs` must pass before continuing.
+2. Run these and stop at the first failure:
+   - `npm run verify`
+   - `npm run lint:obsidian`
+   - `npm run build`
+   - `npm test`
+3. Stage the version files, `CHANGELOG.md`, and code changes; never stage `main.js`. Commit with subject `Release <version>` unless the user gave another message.
+4. Push branches:
 
 ```powershell
 git push origin main
 git push forgejo main
 ```
 
-If Forgejo reports "unable to get local issuer certificate", run `git config http.sslBackend schannel` and retry.
+If Forgejo fails with "unable to get local issuer certificate", run `git config http.sslBackend schannel` and retry.
 
-## 6. Release on GitHub
-
-- Read the version from `manifest.json`. The tag is that exact string, with no `v` prefix.
-- If the tag already exists locally or on `origin`, stop and ask. Never move or reuse a published tag.
+5. Release on GitHub:
+   - If tag `<version>` already exists locally or on `origin`, stop and ask. Never move or reuse a published tag.
+   - The tag must equal the `manifest.json` version exactly, with no `v` prefix.
 
 ```powershell
 git tag <version>
@@ -75,33 +38,16 @@ git push origin <version>
 git push forgejo <version>
 ```
 
-- Only the `origin` tag triggers the release workflow. The Forgejo tag is a mirror and runs nothing.
-- Wait for the workflow, then verify:
+Only the `origin` tag triggers `.github/workflows/release.yml`; the Forgejo tag is a mirror and runs nothing. Wait for the workflow (`gh run list --limit 1`) and verify the release (`gh release view <version>`). A failed workflow means no release was published; report the failure and fix it before calling the work done.
 
-```powershell
-gh run list --limit 1
-gh release view <version>
-```
-
-- A failed workflow means no release was published. Report the failure and fix it before calling the work done.
-
-## 7. Copy to vault
-
-Vault path by platform:
-
-- **Windows:** `C:/Users/malan/OneDrive/Documents/Obsidian/Islam`
-- **Linux/Ubuntu:** not configured. Skip the copy and ask the user for the path. Never guess a path.
+6. Copy the build to the vault (not a release):
+   - Windows vault: `C:/Users/malan/OneDrive/Documents/Obsidian/Islam` → `.obsidian/plugins/salah-hijri-times`.
+   - Linux/Ubuntu: no vault path configured. Skip the copy and ask for the path; never guess.
 
 ```powershell
 Copy-Item main.js, manifest.json, styles.css "C:\Users\malan\OneDrive\Documents\Obsidian\Islam\.obsidian\plugins\salah-hijri-times\" -Force
 ```
 
-Copy all three files. A lone `main.js` leaves a stale manifest and styles.
+Copy all three files; a lone `main.js` leaves a stale manifest and styles. Confirm the copied `main.js` is newer than the build start and the vault `manifest.json` matches the repo version, then tell the user to reload the plugin in Obsidian.
 
-## 8. Confirm
-
-- The GitHub release for `<version>` exists with three assets.
-- Both remotes have `main` and the tag at the same commit.
-- The vault `manifest.json` shows the new version.
-- Tell the user to reload the plugin in Obsidian to pick up the build.
-- Report the version, commit hash, release status, and whether the vault copy happened.
+7. Report the version, commit hash, release status (three assets present or failure), and whether the vault copy happened. Confirm both remotes have `main` and the tag at the same commit.

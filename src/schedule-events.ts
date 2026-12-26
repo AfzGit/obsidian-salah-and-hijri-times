@@ -26,8 +26,9 @@ export function buildConfiguredEvents(schedule: Schedule, settings: Settings): T
     const baseName = rule.mode === "offset" && name === "Tahajjud" && rule.from === "Fajr" ? "Fajr" : name;
     const base = schedule.prayers.find(prayer => prayer.name === baseName);
     let time = "";
-    if (rule.mode === "fixed") time = rule.time;
-    else if (rule.mode === "offset" && base) {
+    if (rule.mode === "fixed") {
+      if (parseTime(rule.time) !== null) time = rule.time;
+    } else if (rule.mode === "offset" && base) {
       const baseMinutes = parseTime(base.time);
       if (baseMinutes !== null) time = formatTime(baseMinutes + rule.minutes);
     }
@@ -46,18 +47,24 @@ export function buildFallbackEvents(settings: Settings): TimelineEvent[] {
     kind: "prayer",
   }));
   for (const [name, rule] of Object.entries(settings.iqama)) {
-    if (rule.mode !== "disabled") events.push({ name: iqamaEventName(name), time: rule.mode === "fixed" ? rule.time : "00:00", kind: "iqama" });
+    if (name === "Sunset" || rule.mode === "disabled") continue;
+    const time = rule.mode === "fixed" ? rule.time : "00:00";
+    if (rule.mode === "fixed" && parseTime(time) === null) continue;
+    events.push({ name: iqamaEventName(name), time, kind: "iqama" });
   }
   if (settings.jumuah?.enabled) {
-    if (settings.jumuah.khutbah.mode !== "disabled") {
-      events.push({ name: "Khutbah", time: settings.jumuah.khutbah.mode === "fixed" ? settings.jumuah.khutbah.time : "00:00", kind: "prayer" });
-    }
-    if (settings.jumuah.iqama.mode !== "disabled") {
-      events.push({ name: "Jumu'ah Iqama", time: settings.jumuah.iqama.mode === "fixed" ? settings.jumuah.iqama.time : "00:00", kind: "iqama" });
+    for (const key of ["khutbah", "iqama"] as const) {
+      const rule = settings.jumuah[key];
+      if (rule.mode === "disabled") continue;
+      const time = rule.mode === "fixed" ? rule.time : "00:00";
+      if (rule.mode === "fixed" && parseTime(time) === null) continue;
+      events.push({ name: key === "khutbah" ? "Khutbah" : "Jumu'ah Iqama", time, kind: key === "khutbah" ? "prayer" : "iqama" });
     }
   }
-  for (const custom of settings.customTimes) {
-    events.push({ name: custom.name, time: custom.time, kind: "custom" });
+  for (const custom of settings.customTimes || []) {
+    const customName = custom.name.trim();
+    if (!customName || parseTime(custom.time) === null) continue;
+    events.push({ name: customName, time: custom.time, kind: "custom" });
   }
   return events;
 }

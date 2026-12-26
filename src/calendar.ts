@@ -1,4 +1,4 @@
-import { DropdownComponent, Modal, Notice, Setting, requestUrl } from "obsidian";
+import { DropdownComponent, Modal, Notice, Setting } from "obsidian";
 import type { App, Modifier } from "obsidian";
 import { formatClock, formatTime } from "./time";
 import { locationDateParts, shiftGregorianDate } from "./hijri-date";
@@ -7,7 +7,7 @@ import { calculateLastThird, calculateMidnight, mapCalendarDates, normalizeCalen
 import type { CalendarApiDate, CalendarEntry } from "./calendar-data";
 import { resolveCalendarView } from "./calendar-fallback";
 import type { CalendarMode } from "./calendar-fallback";
-import { fetchJson } from "./http";
+import { requestJson } from "./obsidian-http";
 import { LruCache, RequestCache, calendarMonthCacheKey, monthKeyFromDateKey, relabelGregorianMonth, relabelHijriMonth } from "./calendar-cache";
 import type { HijriLabel } from "./calendar-cache";
 import { HIJRI_MONTH_NAMES, findSpecialEventDate, highlightColor, highlightsForDay, isSpecialHighlightEnabled, specialDaysForDay } from "./islamic-events";
@@ -35,8 +35,9 @@ const composedMonthCache = new LruCache<string, CalendarEntry[]>(CALENDAR_CACHE_
 function parseClockMinutes(value: string): number | null {
   const match = /^(\d{1,2}):(\d{2})/.exec(value);
   if (!match) return null;
-  const minutes = Number(match[1]) * 60 + Number(match[2]);
-  return Number.isInteger(minutes) && minutes >= 0 && minutes < 1440 ? minutes : null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour < 24 && minute < 60 ? hour * 60 + minute : null;
 }
 
 function displayTime(value: string, use24Hour: boolean): string {
@@ -564,25 +565,6 @@ export class PrayerCalendarModal extends Modal {
     return result;
   }
 
-  private async fetchServiceJson<T>(url: string, label: string): Promise<T> {
-    return fetchJson<T>(
-      async target => {
-        const response = await requestUrl({
-          url: target,
-          method: "GET",
-          headers: { Accept: "application/json" },
-          throw: false,
-        });
-        return {
-          status: response.status,
-          json: response.status >= 200 && response.status < 300 ? response.json : undefined,
-        };
-      },
-      url,
-      label,
-    );
-  }
-
   private async fetchCalendarMonth(endpoint: string, year: number, month: number): Promise<CalendarEntry[]> {
     const query = new URLSearchParams({
       latitude: String(this.settings.coordinates?.latitude),
@@ -595,7 +577,7 @@ export class PrayerCalendarModal extends Modal {
     }
     const key = `${endpoint}/${year}/${month}?${query}`;
     return responseCache.load(key, async () => {
-      const payload = await this.fetchServiceJson<CalendarResponse>(
+      const payload = await requestJson<CalendarResponse>(
         `https://api.aladhan.com/v1/${endpoint}/${year}/${month}?${query}`,
         "Calendar service",
       );
@@ -608,7 +590,7 @@ export class PrayerCalendarModal extends Modal {
     const key = `${year}/${month}`;
     return hijriLabelCache.load(key, async () => {
       try {
-        const payload = await this.fetchServiceJson<HijriCalendarResponse>(
+        const payload = await requestJson<HijriCalendarResponse>(
           `https://api.aladhan.com/v1/gToHCalendar/${month}/${year}`,
           "Hijri calendar service",
         );

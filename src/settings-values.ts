@@ -1,10 +1,13 @@
 export function parseIntegerInput(raw: string, min: number, max: number): number | null {
-  if (!raw.trim()) return null;
-  const value = Number(raw);
+  const trimmed = raw.trim();
+  if (!trimmed || !/^[+-]?\d+$/.test(trimmed) || !Number.isFinite(min) || !Number.isFinite(max) || min > max) return null;
+  const value = Number(trimmed);
   if (!Number.isInteger(value) || value < min || value > max) return null;
   return value;
 }
 
 export function parseCoordinateInput(raw: string): number {
-  return raw.trim() ? Number(raw) : Number.NaN;
+  const trimmed = raw.trim();
+  if (!trimmed || !/^[+-]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|Infinity)$/.test(trimmed)) return Number.NaN;
+  return Number(trimmed);
 }

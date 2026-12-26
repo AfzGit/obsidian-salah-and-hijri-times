@@ -32,7 +32,8 @@ export async function fetchJson<T>(
   label: string,
   options: { attempts?: number; sleep?: Sleep } = {},
 ): Promise<T> {
-  const attempts = Math.max(1, options.attempts ?? HTTP_ATTEMPTS);
+  const requestedAttempts = options.attempts ?? HTTP_ATTEMPTS;
+  const attempts = Number.isFinite(requestedAttempts) ? Math.max(1, Math.floor(requestedAttempts)) : HTTP_ATTEMPTS;
   const sleep = options.sleep ?? realSleep;
   let lastError = new Error(`${label} request failed.`);
 

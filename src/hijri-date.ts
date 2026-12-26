@@ -30,7 +30,27 @@ export interface LocationDateParts {
   second: number;
 }
 
-const offsetCache = new Map<string, { offsetMs: number; stable: boolean }>();
+type OffsetEntry = { offsetMs: number; stable: boolean };
+const offsetCache = new Map<string, OffsetEntry>();
+let lastOffsetTimeZone = "";
+let lastOffsetDay = Number.NaN;
+let lastOffsetEntry: OffsetEntry | null = null;
+
+/** Gregorian civil date from days since 1970-01-01, without allocating a Date. */
+function civilDateFromDays(days: number): { year: number; month: number; day: number } {
+  const shifted = days + 719468;
+  const era = Math.floor(shifted / 146097);
+  const dayOfEra = shifted - era * 146097;
+  const yearOfEra = Math.floor(
+    (dayOfEra - Math.floor(dayOfEra / 1460) + Math.floor(dayOfEra / 36524) - Math.floor(dayOfEra / 146096)) / 365,
+  );
+  const year = yearOfEra + era * 400;
+  const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
+  const monthPart = Math.floor((5 * dayOfYear + 2) / 153);
+  const day = dayOfYear - Math.floor((153 * monthPart + 2) / 5) + 1;
+  const month = monthPart < 10 ? monthPart + 3 : monthPart - 9;
+  return { year: year + (month <= 2 ? 1 : 0), month, day };
+}
 
 function partsFromIntl(date: Date, timeZone: string): LocationDateParts | null {
   try {
@@ -66,21 +86,35 @@ function offsetAt(date: Date, timeZone: string): number | null {
   return asUtc - Math.floor(date.getTime() / 1000) * 1000;
 }
 
-function offsetEntryFor(date: Date, timeZone: string): { offsetMs: number; stable: boolean } | null {
-  const dayStart = Math.floor(date.getTime() / 86_400_000) * 86_400_000;
+function offsetEntryFor(date: Date, timeZone: string): OffsetEntry | null {
+  const dayNumber = Math.floor(date.getTime() / 86_400_000);
+  if (timeZone === lastOffsetTimeZone && dayNumber === lastOffsetDay) return lastOffsetEntry;
+  const dayStart = dayNumber * 86_400_000;
   const key = `${timeZone}|${dayStart}`;
   const cached = offsetCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    lastOffsetTimeZone = timeZone;
+    lastOffsetDay = dayNumber;
+    lastOffsetEntry = cached;
+    return cached;
+  }
   const startOffset = offsetAt(new Date(dayStart), timeZone);
-  if (startOffset === null) return null;
-  const endOffset = offsetAt(new Date(dayStart + 50 * 3_600_000), timeZone);
-  if (endOffset === null) return null;
+  const endOffset = startOffset === null ? null : offsetAt(new Date(dayStart + 50 * 3_600_000), timeZone);
+  if (startOffset === null || endOffset === null) {
+    lastOffsetTimeZone = timeZone;
+    lastOffsetDay = dayNumber;
+    lastOffsetEntry = null;
+    return null;
+  }
   const entry = { offsetMs: startOffset, stable: startOffset === endOffset };
   offsetCache.set(key, entry);
   if (offsetCache.size > 16) {
     const oldest = offsetCache.keys().next();
     if (!oldest.done) offsetCache.delete(oldest.value);
   }
+  lastOffsetTimeZone = timeZone;
+  lastOffsetDay = dayNumber;
+  lastOffsetEntry = entry;
   return entry;
 }
 
@@ -106,14 +140,18 @@ export function locationDateParts(date: Date, timeZone?: string): LocationDatePa
   if (timeZone) {
     const entry = offsetEntryFor(date, timeZone);
     if (entry?.stable) {
-      const local = new Date(date.getTime() + entry.offsetMs);
+      const localMs = date.getTime() + entry.offsetMs;
+      const days = Math.floor(localMs / 86_400_000);
+      const msOfDay = localMs - days * 86_400_000;
+      const secondsOfDay = Math.floor(msOfDay / 1000);
+      const civil = civilDateFromDays(days);
       return {
-        year: local.getUTCFullYear(),
-        month: local.getUTCMonth() + 1,
-        day: local.getUTCDate(),
-        hour: local.getUTCHours(),
-        minute: local.getUTCMinutes(),
-        second: local.getUTCSeconds(),
+        year: civil.year,
+        month: civil.month,
+        day: civil.day,
+        hour: Math.floor(secondsOfDay / 3600),
+        minute: Math.floor(secondsOfDay / 60) % 60,
+        second: secondsOfDay % 60,
       };
     }
     if (entry) {
@@ -150,23 +188,41 @@ function timeZoneOffsetMs(date: Date, timeZone: string): number | null {
   return offsetAt(date, timeZone);
 }
 
-/**
- * Convert location wall-clock components into the matching absolute instant.
- *
- * Iterating the offset handles DST transitions without assuming a fixed UTC
- * offset. A wall time that does not exist during a spring-forward gap resolves
- * to one of the adjacent instants, which is the best available without a full
- * timezone database; prayer times in such gaps cannot be represented exactly.
- */
-export function zonedDateTimeToInstant(
-  year: number,
-  month: number,
-  day: number,
-  hour: number,
-  minute: number,
-  timeZone: string,
-): Date {
-  const wallUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+function exactOffsetAt(date: Date, timeZone: string): number | null {
+  const entry = offsetEntryFor(date, timeZone);
+  if (!entry) return null;
+  return entry.stable ? entry.offsetMs : offsetAt(date, timeZone);
+}
+
+/** All absolute instants whose local wall clock matches the given UTC-shaped wall time. */
+function matchingWallInstants(wallUtc: number, timeZone: string): number[] {
+  const offsets = new Set<number>();
+  for (const hours of [-26, -15, 0, 15, 26]) {
+    const offset = exactOffsetAt(new Date(wallUtc + hours * 3_600_000), timeZone);
+    if (offset === null) return [];
+    offsets.add(offset);
+  }
+  let guessMs = wallUtc;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const offset = exactOffsetAt(new Date(guessMs), timeZone);
+    if (offset === null) return [];
+    offsets.add(offset);
+    const next = wallUtc - offset;
+    if (next === guessMs) break;
+    guessMs = next;
+  }
+  const matches: number[] = [];
+  for (const offset of offsets) {
+    const candidate = wallUtc - offset;
+    if (exactOffsetAt(new Date(candidate), timeZone) === offset && !matches.includes(candidate)) {
+      matches.push(candidate);
+    }
+  }
+  matches.sort((left, right) => left - right);
+  return matches;
+}
+
+function fallbackWallInstant(year: number, month: number, day: number, hour: number, minute: number, wallUtc: number, timeZone: string): Date {
   let instant = new Date(wallUtc);
   for (let attempt = 0; attempt < 3; attempt++) {
     const offset = timeZoneOffsetMs(instant, timeZone);
@@ -176,6 +232,40 @@ export function zonedDateTimeToInstant(
     instant = next;
   }
   return instant;
+}
+
+/** Matching instants for a wall time, earliest first; gap times return the adjacent resolved instant. */
+export function zonedDateTimeCandidates(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): Date[] {
+  const wallUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  const matches = matchingWallInstants(wallUtc, timeZone);
+  if (matches.length) return matches.map(ms => new Date(ms));
+  return [fallbackWallInstant(year, month, day, hour, minute, wallUtc, timeZone)];
+}
+
+/**
+ * Convert location wall-clock components into the matching absolute instant.
+ *
+ * Ambiguous fall-back wall times resolve to the earliest matching instant.
+ * A wall time that does not exist during a spring-forward gap resolves to an
+ * adjacent instant, which is the best available without a full timezone
+ * database; prayer times in such gaps cannot be represented exactly.
+ */
+export function zonedDateTimeToInstant(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): Date {
+  return zonedDateTimeCandidates(year, month, day, hour, minute, timeZone)[0];
 }
 
 /** UTC offset in milliseconds at a location, or null when the timezone is invalid. */
@@ -198,10 +288,17 @@ export function shiftGregorianDate(value: string, offset: number): string {
   const day = Number(match[1]);
   const month = Number(match[2]);
   const year = Number(match[3]);
-  const source = new Date(Date.UTC(year, month - 1, day));
+  if (year < 1 || year > 9999) throw new Error("Invalid Gregorian date adjustment.");
+  const source = new Date(0);
+  source.setUTCFullYear(year, month - 1, day);
   if (source.getUTCFullYear() !== year || source.getUTCMonth() !== month - 1 || source.getUTCDate() !== day) {
     throw new Error("Invalid Gregorian date adjustment.");
   }
-  const date = new Date(Date.UTC(year, month - 1, day + offset));
-  return `${String(date.getUTCDate()).padStart(2, "0")}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${date.getUTCFullYear()}`;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day + offset);
+  const shiftedYear = date.getUTCFullYear();
+  if (!Number.isFinite(shiftedYear) || shiftedYear < 1 || shiftedYear > 9999) {
+    throw new Error("Invalid Gregorian date adjustment.");
+  }
+  return `${String(date.getUTCDate()).padStart(2, "0")}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(shiftedYear).padStart(4, "0")}`;
 }

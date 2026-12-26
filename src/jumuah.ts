@@ -10,7 +10,7 @@ export interface JumuahTimes {
 
 function minutesOf(value: string | null | undefined): number | null {
   if (!value) return null;
-  const match = /^(\d{1,2}):(\d{2})/.exec(value);
+  const match = /^(\d{1,2}):(\d{2})(?:\s|$)/.exec(value);
   if (!match) return null;
   const hour = Number(match[1]);
   const minute = Number(match[2]);
@@ -43,7 +43,8 @@ function resolveRule(
   }
 
   const baseMinutes = minutesOf(base);
-  return baseMinutes === null ? null : formatTime(baseMinutes + rule.minutes);
+  if (baseMinutes === null || !Number.isInteger(rule.minutes) || !Number.isFinite(rule.minutes)) return null;
+  return formatTime(baseMinutes + rule.minutes);
 }
 
 export function resolveJumuahTimes(

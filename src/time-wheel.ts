@@ -12,12 +12,17 @@ export function timeWheelScrollTop(index: number, rowHeight = TIME_WHEEL_ROW_HEI
 }
 
 export function timeWheelIndexFromScroll(scrollTop: number, rowHeight = TIME_WHEEL_ROW_HEIGHT, itemCount = Number.POSITIVE_INFINITY): number {
+  if (!Number.isFinite(scrollTop) || !Number.isFinite(rowHeight) || rowHeight <= 0) return 0;
   const raw = Math.round(scrollTop / rowHeight);
-  if (!Number.isFinite(itemCount) || itemCount < 1) return Math.max(0, raw);
-  return Math.max(0, Math.min(itemCount - 1, raw));
+  if (!Number.isFinite(itemCount)) return Math.max(0, raw);
+  const count = Math.floor(itemCount);
+  if (count < 1) return Math.max(0, raw);
+  return Math.max(0, Math.min(count - 1, raw));
 }
 
 export function clampTimeWheelIndex(index: number, itemCount: number): number {
-  if (!Number.isFinite(itemCount) || itemCount < 1) return 0;
-  return Math.max(0, Math.min(itemCount - 1, Math.trunc(index)));
+  if (!Number.isFinite(index) || !Number.isFinite(itemCount)) return 0;
+  const count = Math.floor(itemCount);
+  if (count < 1) return 0;
+  return Math.max(0, Math.min(count - 1, Math.trunc(index)));
 }

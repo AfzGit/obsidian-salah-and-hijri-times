@@ -1,4 +1,4 @@
-import { locationDateParts, locationOffsetMs, zonedDateTimeToInstant } from "./hijri-date";
+import { locationDateParts, locationOffsetMs, zonedDateTimeCandidates, zonedDateTimeToInstant } from "./hijri-date";
 
 export function parseTime(value: string): number | null {
   const length = value.length;
@@ -63,27 +63,21 @@ export function nextOccurrenceInstant(eventMinutes: number, now: Date, timeZone?
   }
 
   const wall = locationDateParts(now, timeZone);
-  const nowMinutes = wall.hour * 60 + wall.minute;
-  const dayOffset = eventMinutes <= nowMinutes ? 1 : 0;
-  const target = zonedDateTimeToInstant(
-    wall.year,
-    wall.month,
-    wall.day + dayOffset,
-    Math.floor(eventMinutes / 60),
-    eventMinutes % 60,
-    timeZone,
-  );
-  if (target.getTime() > now.getTime()) return target;
-  // An ambiguous DST fall-back wall time can resolve behind `now`; the next
-  // occurrence is still one day later.
-  return zonedDateTimeToInstant(
-    wall.year,
-    wall.month,
-    wall.day + dayOffset + 1,
-    Math.floor(eventMinutes / 60),
-    eventMinutes % 60,
-    timeZone,
-  );
+  const hour = Math.floor(eventMinutes / 60);
+  const minute = eventMinutes % 60;
+  const nowMs = now.getTime();
+  let best: number | null = null;
+  for (const candidate of zonedDateTimeCandidates(wall.year, wall.month, wall.day, hour, minute, timeZone)) {
+    const candidateMs = candidate.getTime();
+    if (candidateMs > nowMs && (best === null || candidateMs < best)) best = candidateMs;
+  }
+  if (best !== null) return new Date(best);
+  for (const candidate of zonedDateTimeCandidates(wall.year, wall.month, wall.day + 1, hour, minute, timeZone)) {
+    const candidateMs = candidate.getTime();
+    if (candidateMs > nowMs && (best === null || candidateMs < best)) best = candidateMs;
+  }
+  if (best !== null) return new Date(best);
+  return zonedDateTimeToInstant(wall.year, wall.month, wall.day + 1, hour, minute, timeZone);
 }
 
 function createNextOccurrenceMsResolver(now: Date, timeZone?: string): (eventMinutes: number) => number {
@@ -126,6 +120,108 @@ export function nextEvent(events: TimedEvent[], now: Date, timeZone?: string): U
     if (!nearest || delta < nearest.delta) nearest = { ...event, delta };
   }
   return nearest;
+}
+
+/**
+ * Minute-tick wrapper around nextEvent.
+ *
+ * The next event stays the same until its scheduled instant passes, so after
+ * one calculation the tracker only recomputes when the target is reached, time
+ * moves backwards, or the caller supplies a different events array/timezone.
+ * Cannot detect in-place mutation of the events array: treat it as immutable.
+ * The returned object is reused between calls; copy it if you need to keep it.
+ */
+interface CompiledTimedEvent {
+  event: TimedEvent;
+  minutes: number;
+  order: number;
+}
+
+export class NextEventTracker {
+  private events: TimedEvent[] | null = null;
+  private compiledEvents: TimedEvent[] | null = null;
+  private compiled: CompiledTimedEvent[] = [];
+  private ordered: CompiledTimedEvent[] = [];
+  private timeZone: string | undefined;
+  private anchorMs = 0;
+  private targetMs = 0;
+  private readonly result: UpcomingEvent = { name: "", time: "", delta: 0 };
+
+  private compile(events: TimedEvent[]): CompiledTimedEvent[] {
+    if (this.compiledEvents === events) return this.compiled;
+    const compiled: CompiledTimedEvent[] = [];
+    for (let order = 0; order < events.length; order++) {
+      const minutes = parseTime(events[order].time);
+      if (minutes !== null) compiled.push({ event: events[order], minutes, order });
+    }
+    compiled.sort((left, right) => left.minutes - right.minutes || left.order - right.order);
+    this.compiledEvents = events;
+    this.compiled = compiled;
+    this.ordered = [...compiled].sort((left, right) => left.order - right.order);
+    return compiled;
+  }
+
+  private compute(events: TimedEvent[], now: Date, timeZone: string | undefined, nowMs: number): { event: TimedEvent | null; targetMs: number } {
+    const compiled = this.compile(events);
+    if (compiled.length === 0) return { event: null, targetMs: 0 };
+
+    if (timeZone) {
+      const wall = locationDateParts(now, timeZone);
+      const nowMinutes = wall.hour * 60 + wall.minute;
+      const baseOffset = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(nowMs / 1000) * 1000;
+      if (locationOffsetMs(new Date(nowMs + 26 * 3_600_000), timeZone) === baseOffset) {
+        let chosen = compiled[0];
+        for (const entry of compiled) {
+          if (entry.minutes > nowMinutes) {
+            chosen = entry;
+            break;
+          }
+        }
+        const baseDayMs = Date.UTC(wall.year, wall.month - 1, wall.day) - baseOffset;
+        const dayMs = chosen.minutes > nowMinutes ? 0 : 86_400_000;
+        return { event: chosen.event, targetMs: baseDayMs + dayMs + chosen.minutes * 60_000 };
+      }
+    }
+
+    const resolveNext = createNextOccurrenceMsResolver(now, timeZone);
+    let nearestEvent: TimedEvent | null = null;
+    let nearestTargetMs = 0;
+    for (const entry of this.ordered) {
+      const targetMs = resolveNext(entry.minutes);
+      if (nearestEvent === null || targetMs < nearestTargetMs) {
+        nearestEvent = entry.event;
+        nearestTargetMs = targetMs;
+      }
+    }
+    return { event: nearestEvent, targetMs: nearestTargetMs };
+  }
+
+  next(events: TimedEvent[], now: Date, timeZone?: string): UpcomingEvent | null {
+    const nowMs = now.getTime();
+    if (
+      this.events === events
+      && this.timeZone === timeZone
+      && nowMs >= this.anchorMs
+      && nowMs < this.targetMs
+    ) {
+      this.result.delta = this.targetMs - nowMs;
+      return this.result;
+    }
+
+    const { event, targetMs } = this.compute(events, now, timeZone, nowMs);
+    if (event === null) {
+      this.events = null;
+      return null;
+    }
+    this.events = events;
+    this.timeZone = timeZone;
+    this.anchorMs = nowMs;
+    this.targetMs = targetMs;
+    this.result.name = event.name;
+    this.result.time = event.time;
+    this.result.delta = targetMs - nowMs;
+    return this.result;
+  }
 }
 
 /** Format a millisecond duration as whole minutes, optionally grouped into hours. */

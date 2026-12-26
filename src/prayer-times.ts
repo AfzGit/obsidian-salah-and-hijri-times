@@ -1,5 +1,4 @@
-import { requestUrl } from "obsidian";
-import { fetchJson } from "./http";
+import { requestJson } from "./obsidian-http";
 import type { Settings, Schedule } from "./types";
 import { formatTime, parseTime } from "./time";
 import { nightTimeFromMinutes } from "./calendar-data";
@@ -63,9 +62,14 @@ function rememberTimeZone(settings: Settings, timeZone: string): void {
   }
 }
 
+function paddedApiDate(date: string): string {
+  const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(date);
+  return match ? `${match[1].padStart(2, "0")}-${match[2].padStart(2, "0")}-${match[3]}` : date;
+}
+
 function scheduleUrl(date: string, settings: Settings): URL {
   const { latitude, longitude } = settings.coordinates!;
-  const url = new URL(`https://api.aladhan.com/v1/timings/${date}`);
+  const url = new URL(`https://api.aladhan.com/v1/timings/${paddedApiDate(date)}`);
   url.searchParams.set("latitude", String(latitude));
   url.searchParams.set("longitude", String(longitude));
   url.searchParams.set("method", String(settings.calculationMethod));
@@ -75,30 +79,14 @@ function scheduleUrl(date: string, settings: Settings): URL {
   return url;
 }
 
-/**
- * Fetch one URL through Obsidian's native HTTP bridge, which also works on mobile.
- *
- * `throw: false` keeps a 503 inspectable so `fetchJson` can retry it instead of
- * surfacing Obsidian's raw "Request failed, status 503" error. The `.json`
- * getter is read only on success because it throws on an HTML error page.
- */
-async function requestJson<T>(url: URL, label: string): Promise<T> {
-  return fetchJson<T>(
-    async target => {
-      const response = await requestUrl({
-        url: target,
-        method: "GET",
-        headers: { Accept: "application/json" },
-        throw: false,
-      });
-      return {
-        status: response.status,
-        json: response.status >= 200 && response.status < 300 ? response.json : undefined,
-      };
-    },
-    url.toString(),
-    label,
-  );
+function validHijriDate(hijri: HijriDate | undefined): { day: number; month: number; year: number } {
+  const day = Number(hijri?.day);
+  const month = Number(hijri?.month?.number);
+  const year = Number(hijri?.year);
+  if (!Number.isInteger(day) || day < 1 || day > 30 || !Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 1) {
+    throw new Error("The prayer service returned an invalid Hijri date.");
+  }
+  return { day, month, year };
 }
 
 /** Fetch a date, retrying the service's intermittent 503 responses. */
@@ -126,6 +114,7 @@ async function requestHijriConversion(date: string, settings: Settings, forceRef
     const loader = async (): Promise<HijriDate> => {
       const payload = await requestJson<HijriResponse>(url, "Hijri service");
       if (payload.code !== 200 || !payload.data?.hijri) throw new Error("No Hijri date returned.");
+      validHijriDate(payload.data.hijri);
       return payload.data.hijri;
     };
     const request = forceRefresh ? responseCache.loadFresh(key, loader) : responseCache.load(key, loader);
@@ -138,7 +127,8 @@ async function requestHijriConversion(date: string, settings: Settings, forceRef
 
 export async function loadFajrMinutes(settings: Settings, date: string, forceRefresh = false): Promise<number | null> {
   const payload = await requestSchedule(scheduleUrl(date, settings), forceRefresh);
-  const base = parseTime(payload.data.timings.Fajr);
+  const value = payload.data?.timings?.Fajr;
+  const base = typeof value === "string" ? parseTime(value) : null;
   if (base === null) return null;
   const offset = settings.prayerTimeOffsets?.Fajr || 0;
   return ((base + offset) % 1440 + 1440) % 1440;
@@ -166,15 +156,22 @@ export async function loadSchedule(settings: Settings, now = new Date(), options
   }
   if (timeZone) rememberTimeZone(settings, timeZone);
 
-  const timings = payload.data.timings;
-  const adjusted = new Map<string, { time: string; minutes: number | null }>();
-  for (const name of PRAYER_NAMES) {
-    const base = parseTime(timings[name]);
-    const offset = settings.prayerTimeOffsets?.[name] || 0;
-    const minutes = base === null ? null : ((base + offset) % 1440 + 1440) % 1440;
-    adjusted.set(name, { time: minutes === null ? timings[name] : formatTime(minutes), minutes });
+  if (!payload.data?.timings || typeof payload.data.timings !== "object" || !payload.data.date?.hijri) {
+    throw new Error("The prayer service returned incomplete data.");
   }
-  const adjustedTime = (name: string): string => adjusted.get(name)?.time ?? timings[name];
+  validHijriDate(payload.data.date.hijri);
+  const timings = payload.data.timings;
+  const adjusted = new Map<string, { time: string; minutes: number }>();
+  for (const name of PRAYER_NAMES) {
+    const raw = timings[name];
+    if (typeof raw !== "string") throw new Error("The prayer service returned incomplete timings.");
+    const base = parseTime(raw);
+    if (base === null) throw new Error("The prayer service returned an invalid " + name + " time.");
+    const offset = settings.prayerTimeOffsets?.[name] || 0;
+    const minutes = ((base + offset) % 1440 + 1440) % 1440;
+    adjusted.set(name, { time: formatTime(minutes), minutes });
+  }
+  const adjustedTime = (name: string): string => adjusted.get(name)?.time ?? "";
 
   // Compare the location's current wall clock to that location's Maghrib.
   const nowMinutes = minutesAtLocation(now, timeZone);
@@ -215,9 +212,7 @@ export async function loadSchedule(settings: Settings, now = new Date(), options
     prayers.Tahajjud = nightTimeFromMinutes(maghrib, nextFajr, 2 / 3);
   }
 
-  const day = Number(hijri.day);
-  const month = hijri.month.number;
-  const year = Number(hijri.year);
+  const { day, month, year } = validHijriDate(hijri);
   const [localDay, localMonth, localYear] = locationDate.split("-").map(Number);
   const weekday = new Date(localYear, localMonth - 1, localDay).getDay();
   return {

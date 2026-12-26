@@ -126,7 +126,8 @@ for (const definition of SPECIAL_DAYS) {
 const EMPTY_SPECIAL_DAYS: SpecialDayDefinition[] = [];
 
 export function specialDaysForDay(hijriDay: number, hijriMonth: number): SpecialDayDefinition[] {
-  return SPECIAL_DAYS_BY_MONTH_DAY.get(`${hijriMonth}-${hijriDay}`) ?? EMPTY_SPECIAL_DAYS;
+  const definitions = SPECIAL_DAYS_BY_MONTH_DAY.get(`${hijriMonth}-${hijriDay}`) ?? EMPTY_SPECIAL_DAYS;
+  return definitions.length ? [...definitions] : [];
 }
 
 export function firstSpecialDay(definition: SpecialDayDefinition): number {
@@ -134,7 +135,7 @@ export function firstSpecialDay(definition: SpecialDayDefinition): number {
 }
 
 export function shouldNotifySpecialDay(definition: SpecialDayDefinition, hijriDay: number): boolean {
-  return definition.notify === "each" || hijriDay === firstSpecialDay(definition);
+  return definition.days.includes(hijriDay) && (definition.notify === "each" || hijriDay === firstSpecialDay(definition));
 }
 
 export interface HijriDateRef { year: number; month: number; day: number }
@@ -148,6 +149,7 @@ export function findSpecialEventDate(reference: HijriDateRef, direction: 1 | -1)
   for (const definition of SPECIAL_DAYS) {
     const days = definition.notify === "first" ? [firstSpecialDay(definition)] : definition.days;
     for (const year of [reference.year - 1, reference.year, reference.year + 1]) {
+      if (year < 1) continue;
       for (const day of days) {
         const candidate = { year, month: definition.month, day };
         const comparison = compareHijriDates(candidate, reference);
@@ -197,8 +199,8 @@ export function highlightsForDay(
   if (settings.jummah && markers.jummah) {
     highlights.push({ id: "jummah", label: "Jumu'ah", color: highlightColor(settings, "jummah"), priority: 2 });
   }
-  const weekdayId = "weekday-" + day.weekday;
-  if (settings.weekdays[String(day.weekday)]) {
+  if (Number.isInteger(day.weekday) && day.weekday >= 0 && day.weekday <= 6 && settings.weekdays[String(day.weekday)]) {
+    const weekdayId = "weekday-" + day.weekday;
     highlights.push({ id: weekdayId, label: WEEKDAY_NAMES[day.weekday], color: highlightColor(settings, weekdayId), priority: 1 });
   }
   return highlights

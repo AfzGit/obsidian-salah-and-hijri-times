@@ -126,9 +126,9 @@ The plugin supports Obsidian desktop and mobile. Runtime networking uses Obsidia
 
 ## Development checks
 
-Run **npm test** to execute the unit test suite. Run **npm run build** to type-check the full TypeScript project and create a minified main.js bundle. Run **npm run dev** to rebuild with inline sourcemaps while editing. Run **npm run lint:obsidian** to check the source against the official Obsidian plugin guidelines; the repository currently reports zero errors and zero warnings.
+Run **npm test** to bundle and execute every test file under `tests/`. Run **npm run verify** to check repository invariants such as version/CHANGELOG consistency, mobile-safe runtime imports, generated files, release workflow, time-wheel/CSS sync, banned CSS features, test discovery, command wiring, defaults merging, and skill frontmatter. Run **npm run build** to type-check the full TypeScript project and create a minified main.js bundle. Run **npm run dev** to rebuild with inline sourcemaps while editing. Run **npm run lint:obsidian** to check the source against the official Obsidian plugin guidelines; the repository currently reports zero errors and zero warnings.
 
-The tests cover clock math, rollover and location timezones, daylight-saving instant conversion, Gregorian date shifting, calendar month lengths and boundaries, fasting markers, Islamic highlights, Jumu'ah resolution and reference cycles, new-month reminder policy, Iqama rules, custom times, midnight and Last Third calculations, IP-location payload parsing, time-picker row geometry, coordinates, debounced settings persistence and serialization, cached-schedule validation, and calendar cache eviction and request deduplication.
+The tests cover clock math, rollover and location timezones, daylight-saving instant conversion, Gregorian date shifting, calendar month lengths and boundaries, fasting markers, Islamic highlights, Jumu'ah resolution and reference cycles, new-month reminder policy, Iqama rules, custom times, midnight and Last Third calculations, IP-location payload parsing, time-picker row geometry, coordinates, settings merging, debounced settings persistence and serialization, cached-schedule validation, calendar cache eviction and request deduplication, fixed-bug property tests, value invariants, and repository guards. See `docs/verification.md` for the invariant domains and counterexamples found.
 
 ## Source modules
 
@@ -148,6 +148,8 @@ The tests cover clock math, rollover and location timezones, daylight-saving ins
 - `src/location.ts` and `src/location-picker.ts`: concurrent IP location detection and debounced place search.
 - `src/coordinates.ts`: shared WGS84 coordinate validation and IP-location payload parsing.
 - `src/prayer-times.ts`: prayer API loading, lightweight Hijri conversion, date adjustment, and midnight/Last Third calculation.
+- `src/obsidian-http.ts`: shared `requestUrl()` JSON fetch with retry and named errors.
+- `src/settings.ts`: defaults, nested settings merge, legacy highlight migration, and Jumu'ah reference normalization.
 - `src/status-template.ts`: status bar token rendering.
 - `src/calculation-methods.ts`: labeled AlAdhan method IDs.
 - `src/ui-icons.ts`: shared Lucide icon helpers for text buttons, headings, and inline labels.
@@ -155,5 +157,14 @@ The tests cover clock math, rollover and location timezones, daylight-saving ins
 - `src/time-wheel.ts`: time-picker row geometry and alignment helpers.
 - `src/types.ts`: shared data types, including the cached schedule.
 - `tests/plugin.test.ts`: Node test-runner coverage for platform-independent business logic.
+- `tests/fixed-bugs.test.ts`: property tests derived from fixed bugs.
+- `tests/invariants.test.ts`: exhaustive/property invariants over pure logic.
+- `tests/repo-guards.test.ts`: executable repository guards and mutation proofs.
+- `scripts/verify-repo.mjs`: the named invariant checks used by `npm run verify`.
+- `scripts/run-tests.mjs` and `scripts/test-files.mjs`: auto-discovery and bundling for every `tests/*.test.ts` file.
+- `scripts/measure-agent-text.mjs`: baseline/working-tree agent-text size measurements.
+- `scripts/benchmark-time.mjs`: reproducible next-event/timezone microbenchmark (`npm run bench:time`).
+- `docs/verification.md`: invariant domains, findings, and verification limits.
+- `docs/agent-instructions-audit.md`: agent-text measurements, guard coverage and mutation proofs.
 - `docs/architecture.md`: lifecycle, data flow, cross-platform choices, and release notes.
 - `docs/details.md`: this file — settings, templates, shortcuts, calculations, privacy, and source files.

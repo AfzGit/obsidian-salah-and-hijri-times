@@ -63,9 +63,11 @@ This page is the short version. If you want the rest — how the status bar text
 
 ```
 npm install
-npm run build   # check everything compiles, then build main.js
-npm test        # run the tests
-npm run dev     # rebuild automatically while you edit
+npm run verify          # check repository invariants
+npm run lint:obsidian   # check against Obsidian plugin guidelines
+npm run build           # check everything compiles, then build main.js
+npm test                # run the tests
+npm run dev             # rebuild automatically while you edit
 ```
 
 To use a development copy, put this folder in `.obsidian/plugins/salah-hijri-times` in your vault, build it, and enable it in Obsidian. Obsidian loads the generated `main.js`.

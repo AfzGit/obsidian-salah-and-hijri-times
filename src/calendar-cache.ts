@@ -14,8 +14,8 @@ export class LruCache<K, V> {
   }
 
   get(key: K): V | undefined {
-    const value = this.entries.get(key);
-    if (value === undefined) return undefined;
+    if (!this.entries.has(key)) return undefined;
+    const value = this.entries.get(key) as V;
     this.entries.delete(key);
     this.entries.set(key, value);
     return value;
@@ -74,8 +74,7 @@ export class RequestCache<K, V> {
   }
 
   load(key: K, loader: () => Promise<V>): Promise<V> {
-    const cached = this.cache.get(key);
-    if (cached !== undefined) return Promise.resolve(cached);
+    if (this.cache.has(key)) return Promise.resolve(this.cache.get(key) as V);
     const inFlight = this.pending.get(key);
     if (inFlight) return inFlight;
     return this.start(key, loader);
@@ -88,16 +87,35 @@ export class RequestCache<K, V> {
   private start(key: K, loader: () => Promise<V>): Promise<V> {
     const generation = (this.generations.get(key) ?? 0) + 1;
     this.generations.set(key, generation);
-    const request = (async (): Promise<V> => {
-      try {
-        const value = await loader();
-        if (this.generations.get(key) === generation) this.cache.set(key, value);
-        return value;
-      } finally {
-        if (this.generations.get(key) === generation) this.pending.delete(key);
-      }
-    })();
+    let resolveRequest!: (value: V) => void;
+    let rejectRequest!: (error: unknown) => void;
+    const request = new Promise<V>((resolve, reject) => {
+      resolveRequest = resolve;
+      rejectRequest = reject;
+    });
+    const cleanup = (): void => {
+      if (this.generations.get(key) === generation) this.pending.delete(key);
+    };
     this.pending.set(key, request);
+    let loaded: Promise<V>;
+    try {
+      loaded = loader();
+    } catch (error) {
+      cleanup();
+      rejectRequest(error);
+      return request;
+    }
+    Promise.resolve(loaded).then(
+      value => {
+        if (this.generations.get(key) === generation) this.cache.set(key, value);
+        cleanup();
+        resolveRequest(value);
+      },
+      error => {
+        cleanup();
+        rejectRequest(error);
+      },
+    );
     return request;
   }
 }

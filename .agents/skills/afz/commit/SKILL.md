@@ -9,13 +9,9 @@ metadata:
 
 Commit all working-tree changes in one commit.
 
-## Steps
+1. Read `git status --short` and `git diff` (including staged and untracked files). Stop and ask if it contains a secret or mixed unrelated work.
+2. Stage with `git add -A`. Never force-add ignored files (`main.js`, `node_modules/`, `.test-build/`, `todo.md`).
+3. Use the user's message when given. Otherwise write a concise imperative subject of 72 characters or less; add a body only when the reason is not obvious. No agent or tool footers.
+4. Confirm with `git log --oneline -1` and a clean `git status --short`.
 
-1. Read `git status --short` and `git diff`, including untracked files. Stop and ask if the diff contains a secret or unrelated work.
-2. Stage with `git add -A`. Generated and ignored files (`main.js`, `node_modules/`, `.test-build/`, `todo.md`) are never staged.
-3. Use the user's message when they give one. Otherwise write a concise imperative subject of 72 characters or less, and add a body only when the reason is not obvious. Do not add agent or tool footers.
-4. Run `git log --oneline -1` and `git status --short` to confirm the commit and a clean tree.
-
-## Boundaries
-
-Do not push, tag, bump the version, run lint or tests, or copy files. Use `commit-push` to also push, or `commit-copy` to also deploy.
+Boundaries: do not push, tag, bump the version, run checks, or copy to the vault. Use `commit-push` or `commit-copy`.

@@ -1,6 +1,33 @@
 import { defineConfig } from "eslint/config";
 import obsidianmd from "eslint-plugin-obsidianmd";
 
+const nodeGlobals = {
+  Buffer: "readonly",
+  URL: "readonly",
+  URLSearchParams: "readonly",
+  AbortController: "readonly",
+  AbortSignal: "readonly",
+  TextDecoder: "readonly",
+  TextEncoder: "readonly",
+  __dirname: "readonly",
+  __filename: "readonly",
+  clearImmediate: "readonly",
+  clearInterval: "readonly",
+  clearTimeout: "readonly",
+  console: "readonly",
+  exports: "writable",
+  fetch: "readonly",
+  global: "readonly",
+  module: "writable",
+  process: "readonly",
+  queueMicrotask: "readonly",
+  require: "readonly",
+  setImmediate: "readonly",
+  setInterval: "readonly",
+  setTimeout: "readonly",
+  structuredClone: "readonly",
+};
+
 export default defineConfig([
   ...obsidianmd.configs.recommended,
   {
@@ -19,7 +46,12 @@ export default defineConfig([
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ["eslint.config.*", "version-bump.mjs", "release-notes.mjs"],
+          allowDefaultProject: [
+            "eslint.config.*",
+            "version-bump.mjs",
+            "release-notes.mjs",
+            "scripts/*.mjs",
+          ],
         },
       },
     },
@@ -88,9 +120,12 @@ export default defineConfig([
     },
   },
   {
-    files: ["version-bump.mjs", "release-notes.mjs"],
+    files: ["version-bump.mjs", "release-notes.mjs", "scripts/**/*.mjs"],
+    languageOptions: {
+      globals: nodeGlobals,
+    },
     rules: {
-      // Build scripts run under Node, never inside Obsidian.
+      // Build and repo scripts run under Node, never inside Obsidian.
       "obsidianmd/no-nodejs-modules": "off",
     },
   },

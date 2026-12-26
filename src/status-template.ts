@@ -32,7 +32,7 @@ export function renderStatusTemplate(
     const index = match.index;
     fragment.append(textDocument.createTextNode(template.slice(offset, index)));
     const key = match[1].toLowerCase();
-    const value = values[key];
+    const value = Object.prototype.hasOwnProperty.call(values, key) ? values[key] : undefined;
     if (value === undefined) {
       fragment.append(textDocument.createTextNode(match[0]));
     } else if (key === "countdown") {

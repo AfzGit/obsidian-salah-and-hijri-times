@@ -7,36 +7,15 @@ metadata:
 
 # Build and copy uncommitted
 
-Copy whatever is in the working tree into the local Obsidian vault, without committing, pushing, tagging, or bumping the version.
+Build the working tree and copy it to the vault without committing, pushing, tagging, or bumping the version. This is a **copy to vault**, not a release; it publishes nothing.
 
-This is a **copy to vault**, not a release. It publishes nothing.
-
-## 1. Build
-
-```powershell
-npm run build
-```
-
-Stop and report the error if the build fails. Do not copy an older `main.js` over the vault.
-
-## 2. Copy to the vault
-
-Vault path by platform:
-
-- **Windows:** `C:/Users/malan/OneDrive/Documents/Obsidian/Islam`
-- **Linux/Ubuntu:** not configured. Skip the copy and ask the user for the vault path. Never guess a path.
-
-Copy into `<vault>/.obsidian/plugins/salah-hijri-times/`:
+1. Run `npm run build`. Stop and report errors; do not copy an older `main.js`.
+2. Copy all three files:
+   - Windows vault: `C:/Users/malan/OneDrive/Documents/Obsidian/Islam` → `.obsidian/plugins/salah-hijri-times`.
+   - Linux/Ubuntu: no vault path configured. Skip the copy and ask for the path; never guess.
 
 ```powershell
 Copy-Item main.js, manifest.json, styles.css "C:\Users\malan\OneDrive\Documents\Obsidian\Islam\.obsidian\plugins\salah-hijri-times\" -Force
 ```
 
-Copy all three files. A lone `main.js` leaves a stale manifest and styles.
-
-## 3. Confirm
-
-- The copied `main.js` timestamp is newer than the build start.
-- The vault `manifest.json` version matches the repo's.
-- Say clearly that the changes are still uncommitted and list the files left in the working tree.
-- Tell the user to reload the plugin in Obsidian to pick up the build.
+3. Confirm the copied `main.js` timestamp is newer than the build start and the vault `manifest.json` matches the repo version. State clearly that changes remain uncommitted, list the files in the working tree, and tell the user to reload the plugin in Obsidian.

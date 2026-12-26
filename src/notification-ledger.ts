@@ -7,7 +7,7 @@ export class NotificationLedger {
   }
 
   get notifications(): readonly string[] {
-    return this.messages;
+    return [...this.messages];
   }
 
   remember(key: string, message: string): boolean {
@@ -18,6 +18,7 @@ export class NotificationLedger {
   }
 
   keys(limit = 200): string[] {
+    if (!(limit > 0)) return [];
     return Array.from(this.seen).slice(-limit);
   }
 }

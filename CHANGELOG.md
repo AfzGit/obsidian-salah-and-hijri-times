@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1
+
+- Fixed wrong countdowns and missed same-day occurrences when clocks fall back and an event time repeats.
+- Added a reusable next-event tracker and faster timezone/date conversion, making status-bar next-prayer updates about 13–36× faster than 1.4.0 and over 200× faster than 1.3.3; added `npm run bench:time`.
+- Fixed a stuck request-cache entry after an immediate loader failure, `NotificationLedger.keys(0)` returning all keys, a status-template prototype-token leak, and Gregorian date overflow.
+- Hardened validation for prayer-service responses, Jumu'ah rules, settings merging, schedule caches, calendar Hijri dates, fast input parsing, retry attempts, and fallback events.
+- Added 75 property tests for previously fixed bugs, invariant tests, and 14 executable repository checks with mutation proofs; `npm test` now auto-discovers every test file, and releases run `npm run verify`.
+- Moved shared HTTP fetching and settings merging into tested modules, and added `docs/verification.md`, `docs/performance.md`, and `docs/agent-instructions-audit.md`.
+- Trimmed `AGENTS.md` and project skills by about a third while replacing mechanical rules with scripts, guards, and tests.
+
 ## 1.4.0
 
 - Greatly sped up countdown and next-prayer calculations by caching timezone offsets, parsing clock values faster, and reusing one time resolver per update.

@@ -30,7 +30,7 @@ import { LocationSearchModal } from "./src/location-picker";
 import { loadSchedule } from "./src/prayer-times";
 import { buildConfiguredEvents, buildFallbackEvents, iqamaEventName, prayerDisplayName } from "./src/schedule-events";
 import { renderStatusTemplate } from "./src/status-template";
-import { createNextOccurrenceResolver, formatClockText, nextEvent, parseTime } from "./src/time";
+import { NextEventTracker, createNextOccurrenceResolver, formatClockText, parseTime } from "./src/time";
 import { addButtonIcon, addInlineIcon, createIconHeading } from "./src/ui-icons";
 import { jumuahRuleForSelection, jumuahRuleSelection } from "./src/jumuah";
 import { CoalescedWriter } from "./src/persistence";
@@ -38,14 +38,13 @@ import { NotificationLedger } from "./src/notification-ledger";
 import { usableCachedSchedule } from "./src/schedule-cache";
 import { dateAtLocation, locationDateKey, minutesAtLocation } from "./src/hijri-date";
 import {
-  DEFAULT_HIGHLIGHT_COLORS,
   HIJRI_MONTH_NAMES,
-  HOLY_MONTH_HIGHLIGHT_IDS,
   SPECIAL_HIGHLIGHT_OPTIONS,
   shouldNotifySpecialDay,
   specialDayNotice,
   specialDaysForDay,
 } from "./src/islamic-events";
+import { DEFAULTS, mergeSettings } from "./src/settings";
 import { shouldShowHijriMonthReminder, specialDayNoticeKey } from "./src/hijri-reminders";
 import { CALENDAR_RULE_DEFAULTS, EVENT_RULE_DEFAULTS, setRuleToggle } from "./src/event-rules";
 import { parseCoordinateInput, parseIntegerInput } from "./src/settings-values";
@@ -83,66 +82,6 @@ const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string; icon: IconName }>
   { id: "notifications", label: "Notifications", icon: "bell" },
   { id: "other", label: "Other", icon: "settings-2" },
 ];
-
-const DEFAULT_SPECIAL_EVENTS: Record<string, boolean> = {};
-for (const option of SPECIAL_HIGHLIGHT_OPTIONS) {
-  DEFAULT_SPECIAL_EVENTS[option.id] = true;
-}
-
-const DEFAULTS: Settings = {
-  coordinates: null,
-  locationName: "",
-  calculationMethod: 1,
-  latitudeAdjustmentMethod: 0,
-  prayerTimeOffsets: { Fajr: 0, Sunrise: 0, Dhuhr: 0, Asr: 0, Maghrib: 0, Isha: 0 },
-  hijriOffset: 0,
-  hijriRollover: "maghrib",
-  calendarMonthStyle: "hijri",
-  refreshMinutes: 30,
-  statusTemplate: "{next}: {time} ({countdown}) · {hijri}",
-  use24HourTime: false,
-  statusBarVisible: true,
-  notificationsEnabled: true,
-  eventNotifications: {},
-  notificationSound: false,
-  notificationVolume: 35,
-  notifiedTimeKeys: [],
-  prayerReminderMinutes: 0,
-  iqamaReminderMinutes: 0,
-  countdownRedMinutes: 5,
-  countdownNormalMinutes: 20,
-  countdownRedColor: "#dc5082",
-  countdownOrangeColor: "#ffa500",
-  countdownNormalColor: "#cdd6f4",
-  countdownNormalUsesTheme: true,
-  customTimes: [],
-  iqama: {
-    Fajr: { mode: "disabled" },
-    Sunrise: { mode: "offset", minutes: 20 },
-    Dhuhr: { mode: "disabled" },
-    Asr: { mode: "disabled" },
-    Maghrib: { mode: "offset", minutes: 5 },
-    Isha: { mode: "disabled" },
-    Tahajjud: { mode: "disabled" },
-  },
-  jumuah: {
-    enabled: true,
-    khutbah: { mode: "offset", minutes: 0, from: "Dhuhr" },
-    iqama: { mode: "offset", minutes: 30, from: "Khutbah" },
-  },
-  calendarHighlights: {
-    special: true,
-    specialEvents: { ...DEFAULT_SPECIAL_EVENTS },
-    jummah: true,
-    weekly: true,
-    monthly: true,
-    weekdays: {},
-    colors: { ...DEFAULT_HIGHLIGHT_COLORS },
-  },
-  newHijriMonthReminder: true,
-  lastHijriMonthReminderKey: "",
-  cachedSchedule: null,
-};
 
 function addIqamaRuleOptions(dropdown: DropdownComponent, prayer: string): DropdownComponent {
   dropdown.addOption("disabled", "Disabled").addOption("fixed", "Fixed time");
@@ -222,57 +161,12 @@ export default class SalahPlugin extends Plugin {
   private tooltipCache: { schedule: Schedule; revision: number; text: string } | null = null;
   private scheduleCoordinates: Coordinates | null = null;
   private lastStatusTooltip = "";
+  private readonly nextEventTracker = new NextEventTracker();
   private unloaded = false;
   private dayRefreshKey = "";
 
   async onload(): Promise<void> {
-    const saved = (await this.loadData()) as Partial<Settings> | null;
-    this.settings = { ...DEFAULTS, ...(saved ?? {}) };
-    this.settings.iqama = { ...DEFAULTS.iqama, ...this.settings.iqama };
-    this.settings.prayerTimeOffsets = { ...DEFAULTS.prayerTimeOffsets, ...(this.settings.prayerTimeOffsets ?? {}) };
-    this.settings.jumuah = { ...DEFAULTS.jumuah, ...(this.settings.jumuah ?? {}) };
-    this.settings.jumuah.khutbah = { ...DEFAULTS.jumuah.khutbah, ...(this.settings.jumuah.khutbah ?? {}) };
-    this.settings.jumuah.iqama = { ...DEFAULTS.jumuah.iqama, ...(this.settings.jumuah.iqama ?? {}) };
-    if (this.settings.jumuah.khutbah.mode === "offset" && this.settings.jumuah.khutbah.from !== "Dhuhr" && this.settings.jumuah.khutbah.from !== "Jumuah") {
-      this.settings.jumuah.khutbah.from = "Dhuhr";
-    }
-    if (this.settings.jumuah.iqama.mode === "offset" && this.settings.jumuah.iqama.from !== "Dhuhr" && this.settings.jumuah.iqama.from !== "Khutbah") {
-      this.settings.jumuah.iqama.from = "Khutbah";
-    }
-    this.settings.calendarHighlights = { ...DEFAULTS.calendarHighlights, ...(this.settings.calendarHighlights ?? {}) };
-    this.settings.calendarHighlights.specialEvents = {
-      ...DEFAULTS.calendarHighlights.specialEvents,
-      ...(this.settings.calendarHighlights.specialEvents ?? {}),
-    };
-    this.settings.calendarHighlights.weekdays = {
-      ...DEFAULTS.calendarHighlights.weekdays,
-      ...(this.settings.calendarHighlights.weekdays ?? {}),
-    };
-    this.settings.calendarHighlights.colors = {
-      ...DEFAULTS.calendarHighlights.colors,
-      ...(this.settings.calendarHighlights.colors ?? {}),
-    };
-
-    const legacySpecialEvents = saved?.calendarHighlights?.specialEvents;
-    const legacyColors = saved?.calendarHighlights?.colors;
-    const legacyHolyMonthEnabled = legacySpecialEvents?.["holy-month"];
-    const legacyHolyMonthColor = legacyColors?.["holy-month"];
-    for (const id of HOLY_MONTH_HIGHLIGHT_IDS) {
-      if (legacyHolyMonthEnabled === false && legacySpecialEvents?.[id] === undefined) {
-        this.settings.calendarHighlights.specialEvents[id] = false;
-      }
-      if (legacyHolyMonthColor && legacyColors?.[id] === undefined) {
-        this.settings.calendarHighlights.colors[id] = legacyHolyMonthColor;
-      }
-    }
-    delete this.settings.calendarHighlights.specialEvents["holy-month"];
-    delete this.settings.calendarHighlights.colors["holy-month"];
-    this.settings.newHijriMonthReminder = this.settings.newHijriMonthReminder ?? true;
-    this.settings.lastHijriMonthReminderKey = this.settings.lastHijriMonthReminderKey ?? "";
-    delete this.settings.iqama.Sunset;
-    this.settings.customTimes = [...(this.settings.customTimes ?? [])];
-    this.settings.notifiedTimeKeys = [...(this.settings.notifiedTimeKeys ?? [])];
-    this.settings.eventNotifications = { ...(this.settings.eventNotifications ?? {}) };
+    this.settings = mergeSettings(await this.loadData());
 
     this.settingsWriter = new CoalescedWriter<Settings>({
       save: value => this.saveData(value),
@@ -759,7 +653,7 @@ export default class SalahPlugin extends Plugin {
       return;
     }
     const events = this.getConfiguredEvents();
-    const next = nextEvent(events, now, this.schedule.timezone);
+    const next = this.nextEventTracker.next(events, now, this.schedule.timezone);
     if (!next) {
       this.showStatusMessage("Salah: no upcoming time");
       return;

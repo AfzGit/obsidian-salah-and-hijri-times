@@ -44,12 +44,17 @@ export function parseCalendarDate(value: string): Date {
   return date;
 }
 
+function decimalInteger(value: string | number): number | null {
+  if (typeof value === "number") return Number.isInteger(value) ? value : null;
+  return /^\d+$/.test(value) ? Number(value) : null;
+}
+
 export function mapCalendarDates(dates: CalendarApiDate[]): CalendarEntry[] {
   return dates.map(api => {
-    const hijriDay = Number(api.date.hijri.day);
-    const hijriMonth = api.date.hijri.month.number;
-    const hijriYear = Number(api.date.hijri.year);
-    if (!Number.isInteger(hijriDay) || hijriDay < 1 || hijriDay > 30 || !Number.isInteger(hijriMonth) || hijriMonth < 1 || hijriMonth > 12 || !Number.isInteger(hijriYear)) {
+    const hijriDay = decimalInteger(api.date.hijri.day);
+    const hijriMonth = decimalInteger(api.date.hijri.month.number);
+    const hijriYear = decimalInteger(api.date.hijri.year);
+    if (hijriDay === null || hijriDay < 1 || hijriDay > 30 || hijriMonth === null || hijriMonth < 1 || hijriMonth > 12 || hijriYear === null || hijriYear < 1) {
       throw new Error("Calendar service returned an invalid Hijri date.");
     }
     const gregorian = parseCalendarDate(api.date.gregorian.date);
