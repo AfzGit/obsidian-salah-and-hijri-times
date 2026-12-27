@@ -693,45 +693,60 @@ describe("invariant: caches, persistence, notifications, and settings", () => {
     }
     const document = {
       createTextNode: (text: string) => new FakeText(text),
-      createElement: () => new FakeElement(),
-      createDocumentFragment: () => {
-        const children: unknown[] = [];
-        return { children, append(...items: unknown[]) { children.push(...items); } };
-      },
     };
     const container = {
       ownerDocument: document,
       childNodes: [] as unknown[],
       replaceChildren(fragment: { children: unknown[] }) { this.childNodes = [...fragment.children]; },
     };
-    const schedule: Schedule = {
-      prayers: [{ name: "Fajr", time: "05:00" }],
-      hijriDate: "1 Rajab 1448 AH",
-      hijriNumeric: "01/07/1448",
-      hijriMonth: "07",
-      locationName: "Home",
-      weekday: 1,
+    const globals = globalThis as Record<string, unknown>;
+    const previousFragment = globals.createFragment;
+    const previousSpan = globals.createSpan;
+    globals.createFragment = () => {
+      const children: unknown[] = [];
+      return { children, append(...items: unknown[]) { children.push(...items); } };
     };
-    const element = container as unknown as HTMLElement;
-    const first = { name: "Fajr", time: "05:00", delta: 60_000 };
-    renderStatusTemplate(element, "{constructor} {unknown} {next} {countdown}", first, schedule, "#ff0000", false);
-    const firstNodes = [...container.childNodes];
-    const text = () => container.childNodes.map(node => (node as { textContent?: string }).textContent ?? "").join("");
-    assert.ok(text().includes("{constructor}"));
-    assert.ok(text().includes("{unknown}"));
-    assert.ok(text().includes("Fajr"));
-    assert.ok(text().includes("1m"));
-    const countdownNode = container.childNodes.find((node): node is FakeElement => node instanceof FakeElement);
-    assert.equal(countdownNode?.style.values.get("--salah-countdown-color"), "#ff0000");
+    globals.createSpan = (options: { cls?: string; text?: string } = {}) => {
+      const element = new FakeElement();
+      element.className = options.cls ?? "";
+      element.textContent = options.text ?? "";
+      return element;
+    };
+    try {
+      const schedule: Schedule = {
+        prayers: [{ name: "Fajr", time: "05:00" }],
+        hijriDate: "1 Rajab 1448 AH",
+        hijriNumeric: "01/07/1448",
+        hijriMonth: "07",
+        locationName: "Home",
+        weekday: 1,
+      };
+      const element = container as unknown as HTMLElement;
+      const first = { name: "Fajr", time: "05:00", delta: 60_000 };
+      renderStatusTemplate(element, "{constructor} {unknown} {next} {countdown}", first, schedule, "#ff0000", false);
+      const firstNodes = [...container.childNodes];
+      const text = () => container.childNodes.map(node => (node as { textContent?: string }).textContent ?? "").join("");
+      assert.ok(text().includes("{constructor}"));
+      assert.ok(text().includes("{unknown}"));
+      assert.ok(text().includes("Fajr"));
+      assert.ok(text().includes("1m"));
+      const countdownNode = container.childNodes.find((node): node is FakeElement => node instanceof FakeElement);
+      assert.equal(countdownNode?.style.values.get("--salah-countdown-color"), "#ff0000");
 
-    const second = { name: "Dhuhr", time: "12:00", delta: 120_000 };
-    renderStatusTemplate(element, "{constructor} {unknown} {next} {countdown}", second, schedule, "#00ff00", false);
-    assert.equal(container.childNodes.length, firstNodes.length);
-    container.childNodes.forEach((node, index) => assert.equal(node, firstNodes[index]));
-    assert.ok(text().includes("Dhuhr"));
-    assert.ok(text().includes("2m"));
-    assert.equal(countdownNode?.style.values.get("--salah-countdown-color"), "#00ff00");
-    resetStatusTemplate(element);
+      const second = { name: "Dhuhr", time: "12:00", delta: 120_000 };
+      renderStatusTemplate(element, "{constructor} {unknown} {next} {countdown}", second, schedule, "#00ff00", false);
+      assert.equal(container.childNodes.length, firstNodes.length);
+      container.childNodes.forEach((node, index) => assert.equal(node, firstNodes[index]));
+      assert.ok(text().includes("Dhuhr"));
+      assert.ok(text().includes("2m"));
+      assert.equal(countdownNode?.style.values.get("--salah-countdown-color"), "#00ff00");
+      resetStatusTemplate(element);
+    } finally {
+      if (previousFragment === undefined) delete globals.createFragment;
+      else globals.createFragment = previousFragment;
+      if (previousSpan === undefined) delete globals.createSpan;
+      else globals.createSpan = previousSpan;
+    }
   });
 
   it("CoalescedWriter always persists the latest state in order after arbitrary schedules", async () => {

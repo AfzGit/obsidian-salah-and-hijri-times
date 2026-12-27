@@ -31,7 +31,7 @@ const states = new WeakMap<HTMLElement, RenderState>();
 
 function buildState(container: HTMLElement, template: string, use24Hour: boolean): RenderState {
   const textDocument = container.ownerDocument;
-  const fragment = textDocument.createDocumentFragment();
+  const fragment = createFragment();
   const nodes: Node[] = [];
   const tokens: TokenBinding[] = [];
   const appendText = (text: string): void => {
@@ -49,8 +49,7 @@ function buildState(container: HTMLElement, template: string, use24Hour: boolean
     if (!TOKEN_KEYS.has(key)) {
       appendText(match[0]);
     } else if (key === "countdown") {
-      const node = textDocument.createElement("span");
-      node.className = "salah-hijri-countdown";
+      const node = createSpan({ cls: "salah-hijri-countdown" });
       fragment.append(node);
       nodes.push(node);
       tokens.push({ key, node, last: "" });
