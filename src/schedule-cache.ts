@@ -19,20 +19,38 @@ function isValidTimeZone(value: string): boolean {
   }
 }
 
+function isValidHijriNumeric(value: string): boolean {
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
+  if (!match) return false;
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  return day >= 1 && day <= 30 && month >= 1 && month <= 12 && year >= 1 && year <= 9999;
+}
+
+function isValidLocalDate(value: string): boolean {
+  const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(value);
+  if (!match) return false;
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  return day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 1 && year <= 9999;
+}
+
 export function isValidSchedule(value: unknown): value is Schedule {
   if (!isRecord(value)) return false;
   if (!Array.isArray(value.prayers) || value.prayers.length === 0) return false;
   for (const prayer of value.prayers) {
     if (!isRecord(prayer) || typeof prayer.name !== "string" || !prayer.name.trim() || typeof prayer.time !== "string" || parseTime(prayer.time) === null) return false;
   }
-  if (typeof value.hijriDate !== "string" || typeof value.hijriNumeric !== "string" || typeof value.hijriMonth !== "string") return false;
-  if (!/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(value.hijriNumeric)) return false;
-  if (!/^(0?[1-9]|1[0-2])$/.test(value.hijriMonth)) return false;
+  if (typeof value.hijriDate !== "string" || !value.hijriDate.trim()) return false;
+  if (typeof value.hijriNumeric !== "string" || !isValidHijriNumeric(value.hijriNumeric)) return false;
+  if (typeof value.hijriMonth !== "string" || !/^(0?[1-9]|1[0-2])$/.test(value.hijriMonth)) return false;
   if (typeof value.locationName !== "string") return false;
   const weekday = value.weekday;
   if (typeof weekday !== "number" || !Number.isInteger(weekday) || weekday < 0 || weekday > 6) return false;
   if (value.timezone !== undefined && (typeof value.timezone !== "string" || !isValidTimeZone(value.timezone))) return false;
-  if (value.localDate !== undefined && (typeof value.localDate !== "string" || !/^\d{1,2}-\d{1,2}-\d{4}$/.test(value.localDate))) return false;
+  if (value.localDate !== undefined && (typeof value.localDate !== "string" || !isValidLocalDate(value.localDate))) return false;
   return true;
 }
 
@@ -42,6 +60,10 @@ export interface CachedScheduleContext {
 
   latitudeAdjustmentMethod?: number;
   now?: Date;
+  prayerTimeOffsets?: Record<string, number>;
+  hijriOffset?: number;
+  hijriRollover?: "maghrib" | "midnight";
+  locationName?: string;
 }
 
 function sameCoordinates(left: Coordinates, right: Coordinates): boolean {
@@ -65,6 +87,16 @@ export function usableCachedSchedule(value: unknown, context: CachedScheduleCont
   const latitudeAdjustmentMethod = value.latitudeAdjustmentMethod ?? 0;
   if (latitudeAdjustmentMethod !== (context.latitudeAdjustmentMethod ?? 0)) return null;
   if (!sameCoordinates({ latitude, longitude }, context.coordinates)) return null;
+  if (context.locationName !== undefined && value.schedule.locationName !== context.locationName) return null;
+  if (context.prayerTimeOffsets !== undefined) {
+    if (!isRecord(value.prayerTimeOffsets)) return null;
+    const keys = new Set([...Object.keys(context.prayerTimeOffsets), ...Object.keys(value.prayerTimeOffsets)]);
+    for (const key of keys) {
+      if (value.prayerTimeOffsets[key] !== context.prayerTimeOffsets[key]) return null;
+    }
+  }
+  if (context.hijriOffset !== undefined && value.hijriOffset !== context.hijriOffset) return null;
+  if (context.hijriRollover !== undefined && value.hijriRollover !== context.hijriRollover) return null;
 
   const now = context.now ?? new Date();
   if (!Number.isFinite(now.getTime())) return null;
@@ -76,6 +108,9 @@ export function usableCachedSchedule(value: unknown, context: CachedScheduleCont
   if (value.locationDate !== expectedDate) return null;
   if (value.schedule.localDate && value.schedule.localDate !== value.locationDate) return null;
 
+  const storedOffsets = value.prayerTimeOffsets;
+  const storedHijriOffset = value.hijriOffset;
+  const storedRollover = value.hijriRollover;
   return {
     schedule: value.schedule,
     fetchedAt,
@@ -83,5 +118,8 @@ export function usableCachedSchedule(value: unknown, context: CachedScheduleCont
     coordinates: { latitude, longitude },
     calculationMethod: value.calculationMethod,
     latitudeAdjustmentMethod,
+    ...(storedOffsets !== undefined ? { prayerTimeOffsets: { ...storedOffsets as Record<string, number> } } : {}),
+    ...(typeof storedHijriOffset === "number" ? { hijriOffset: storedHijriOffset } : {}),
+    ...(storedRollover === "maghrib" || storedRollover === "midnight" ? { hijriRollover: storedRollover } : {}),
   };
 }

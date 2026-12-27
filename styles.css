@@ -3,7 +3,7 @@
    src/time-wheel.ts), schedule, notifications, calendar, and shared visibility
    helpers. Theme colours come from Obsidian CSS variables; hard-coded colours
    are fallbacks for optional variables or fixed prayer/countdown accents. */
-.salah-hijri-status{cursor:pointer;white-space:nowrap;font-variant-numeric:tabular-nums}
+.salah-hijri-status{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:70vw;font-variant-numeric:tabular-nums}
 .salah-template-setting{display:block;}
 .salah-template-setting .setting-item-control{display:block;width:100%;max-width:none;margin-top:.5em;}
 .salah-template-input{display:block;width:100%;min-height:7em;resize:vertical;font-family:var(--font-monospace);}
@@ -31,9 +31,6 @@
 .salah-settings-tab .salah-inline-icon,.salah-calendar-navigation button .salah-inline-icon{color:inherit;}
 .salah-location-suggestion{display:flex;align-items:flex-start;gap:.5rem;}
 .salah-location-suggestion .salah-inline-icon{margin-top:.1rem;}
-.salah-time-picker{display:flex;gap:var(--size-4-2);align-items:center;margin:1em 0;}
-.salah-time-picker select{min-width:5em;padding:var(--size-4-1);}
-
 .salah-schedule-modal{min-width:min(26rem,80vw);}
 .salah-schedule-table{border-collapse:collapse;border:0;font-family:var(--font-monospace);font-variant-numeric:tabular-nums;line-height:1.65;}
 /* `:where()` keeps this reset at zero specificity so the per-cell padding
@@ -46,7 +43,7 @@
    regardless of whether the clock string is 4 or 5 characters wide. */
 .salah-schedule-prayer-time{white-space:nowrap;text-align:right;}
 .salah-schedule-iqama-time{white-space:nowrap;text-align:left;padding-left:var(--size-4-2);}
-.salah-prayer-fajr,.salah-prayer-dhuhr,.salah-prayer-asr,.salah-prayer-maghrib,.salah-prayer-isha{color:var(--interactive-accent);}
+.salah-prayer-fajr,.salah-prayer-dhuhr,.salah-prayer-asr,.salah-prayer-maghrib,.salah-prayer-isha,.salah-prayer-midnight,.salah-prayer-tahajjud{color:var(--interactive-accent);}
 .theme-light .salah-prayer-sunrise{color:#c2410c;}
 .theme-dark .salah-prayer-sunrise{color:#fbbf24;}
 .salah-schedule-meta{margin-top:1em;padding-top:.5em;border-top:1px solid var(--background-modifier-border);}
@@ -81,9 +78,8 @@
 .salah-time-wheel-item{height:var(--salah-time-row-height);box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:1.25rem;color:var(--text-muted);cursor:pointer;user-select:none;scroll-snap-align:center;scroll-snap-stop:always;}
 .salah-time-wheel-item.is-selected{color:var(--text-normal);font-weight:var(--font-semibold);background:var(--background-modifier-hover);border-radius:var(--radius-s);}
 .salah-time-separator{font-size:1.4rem;font-variant-numeric:tabular-nums;}
-.salah-time-period{min-width:3.25rem;height:2.4rem;border:1px solid var(--background-modifier-border);border-radius:var(--radius-m);background:var(--background-secondary);color:var(--text-normal);}
+.salah-time-period{min-width:3.25rem;height:2.4rem;margin-left:.25rem;border:1px solid var(--background-modifier-border);border-radius:var(--radius-m);background:var(--background-secondary);color:var(--text-normal);}
 .salah-time-format{margin-bottom:1rem;padding:.45rem .9rem;border:1px solid var(--interactive-accent);border-radius:var(--radius-m);background:var(--background-secondary);color:var(--text-normal);font-weight:var(--font-medium);cursor:pointer;}
-.salah-time-period{margin-left:.25rem;}
 
 .salah-notification-modal{width:min(42rem,calc(100vw - 2rem));}
 .salah-notification-modal .modal-content{display:flex;flex-direction:column;max-height:calc(100vh - 8rem);overflow:hidden;}
@@ -132,6 +128,7 @@
 .salah-calendar-day:focus-visible{outline:2px solid var(--interactive-accent);}
 .salah-calendar-disclaimer{margin-top:1rem;color:var(--text-muted);font-size:var(--font-ui-smaller);line-height:1.4;}
 .salah-calendar-detail{margin-top:1.25rem;padding-top:.75rem;border-top:1px solid var(--background-modifier-border);}
+.salah-calendar-retry{margin-top:.5rem;padding:.35rem .75rem;border:1px solid var(--interactive-accent);border-radius:var(--radius-m);background:var(--background-secondary);color:var(--text-normal);cursor:pointer;}
 .salah-calendar-detail h3{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.5rem 1rem;font-size:var(--font-ui-medium);}
 .salah-calendar-detail-date{display:inline-flex;align-items:baseline;gap:.35rem;min-width:0;}
 .salah-calendar-event-name{margin-left:auto;text-align:right;font-weight:var(--font-bold);}
@@ -158,13 +155,12 @@
 .salah-calendar-grid .salah-calendar-day.salah-calendar-highlight-4{background-color:color-mix(in srgb,var(--salah-highlight-color) 38%,var(--background-secondary));}
 /* Ramadan 30 can be the last odd night or Eid al-Fitr; show both colours. */
 .salah-calendar-grid .salah-calendar-day.salah-calendar-split{background-image:linear-gradient(90deg,color-mix(in srgb,var(--salah-highlight-a) 30%,var(--background-secondary)) 0 50%,color-mix(in srgb,var(--salah-highlight-b) 30%,var(--background-secondary)) 50% 100%);}
+.salah-calendar-grid .salah-calendar-day.salah-calendar-today{background-color:color-mix(in srgb,var(--interactive-accent) 42%,var(--background-secondary));}
+.theme-light .salah-calendar-grid .salah-calendar-day.salah-calendar-today{background-color:color-mix(in srgb,var(--interactive-accent) 16%,var(--background-primary));}
 }
 
-/* Current day: a stronger accent tint than the fast markers, placed after them
-   so it wins even on a monthly-fast day. The light theme mixes with the primary
-   surface instead of the secondary one so the cell is brighter, not darker. */
-.salah-calendar-grid .salah-calendar-day.salah-calendar-today{background-color:color-mix(in srgb,var(--interactive-accent) 42%,var(--background-secondary));border-color:var(--interactive-accent);border-width:2px;}
-.theme-light .salah-calendar-grid .salah-calendar-day.salah-calendar-today{background-color:color-mix(in srgb,var(--interactive-accent) 16%,var(--background-primary));}
+/* Current day fallback for engines without color-mix: accent border/text still stand out. */
+.salah-calendar-grid .salah-calendar-day.salah-calendar-today{border-color:var(--interactive-accent);border-width:2px;}
 .salah-calendar-grid .salah-calendar-day.salah-calendar-today .salah-calendar-gregorian{color:var(--text-normal);font-weight:var(--font-bold);}
 .salah-calendar-grid .salah-calendar-day.salah-calendar-today .salah-calendar-hijri{color:var(--text-normal);opacity:.9;}
 

@@ -68,7 +68,9 @@ function paddedApiDate(date: string): string {
 }
 
 function scheduleUrl(date: string, settings: Settings): URL {
-  const { latitude, longitude } = settings.coordinates!;
+  const coordinates = settings.coordinates;
+  if (!coordinates) throw new Error("Set location in plugin settings.");
+  const { latitude, longitude } = coordinates;
   const url = new URL(`https://api.aladhan.com/v1/timings/${paddedApiDate(date)}`);
   url.searchParams.set("latitude", String(latitude));
   url.searchParams.set("longitude", String(longitude));
@@ -79,11 +81,16 @@ function scheduleUrl(date: string, settings: Settings): URL {
   return url;
 }
 
+function parseHijriNumber(value: unknown, min: number, max: number): number | null {
+  const number = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  return Number.isSafeInteger(number) && number >= min && number <= max ? number : null;
+}
+
 function validHijriDate(hijri: HijriDate | undefined): { day: number; month: number; year: number } {
-  const day = Number(hijri?.day);
-  const month = Number(hijri?.month?.number);
-  const year = Number(hijri?.year);
-  if (!Number.isInteger(day) || day < 1 || day > 30 || !Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 1) {
+  const day = parseHijriNumber(hijri?.day, 1, 30);
+  const month = parseHijriNumber(hijri?.month?.number, 1, 12);
+  const year = parseHijriNumber(hijri?.year, 1, 9999);
+  if (day === null || month === null || year === null) {
     throw new Error("The prayer service returned an invalid Hijri date.");
   }
   return { day, month, year };
@@ -93,7 +100,8 @@ function validHijriDate(hijri: HijriDate | undefined): { day: number; month: num
 async function requestSchedule(url: URL, forceRefresh = false): Promise<PrayerResponse> {
   const key = url.toString();
   const loader = async (): Promise<PrayerResponse> => {
-    const payload = await requestJson<PrayerResponse>(url, "Prayer service");
+    const payload = await requestJson<PrayerResponse | null>(url, "Prayer service");
+    if (!payload || typeof payload !== "object") throw new Error("No prayer timings returned.");
     if (payload.code !== 200) throw new Error("No prayer timings returned.");
     return payload;
   };
@@ -112,7 +120,8 @@ async function requestHijriConversion(date: string, settings: Settings, forceRef
   try {
     const key = url.toString();
     const loader = async (): Promise<HijriDate> => {
-      const payload = await requestJson<HijriResponse>(url, "Hijri service");
+      const payload = await requestJson<HijriResponse | null>(url, "Hijri service");
+      if (!payload || typeof payload !== "object") throw new Error("No Hijri date returned.");
       if (payload.code !== 200 || !payload.data?.hijri) throw new Error("No Hijri date returned.");
       validHijriDate(payload.data.hijri);
       return payload.data.hijri;
@@ -121,11 +130,16 @@ async function requestHijriConversion(date: string, settings: Settings, forceRef
     return await (request as Promise<HijriDate>);
   } catch (error) {
     console.warn("Salah & Hijri Times: lightweight Hijri conversion failed; retrying with prayer timings.", error);
-    return (await requestSchedule(scheduleUrl(date, settings), forceRefresh)).data.date.hijri;
+    const fallback = await requestSchedule(scheduleUrl(date, settings), forceRefresh);
+    const hijri = fallback.data?.date?.hijri;
+    if (!hijri) throw new Error("The prayer service returned incomplete data.");
+    validHijriDate(hijri);
+    return hijri;
   }
 }
 
 export async function loadFajrMinutes(settings: Settings, date: string, forceRefresh = false): Promise<number | null> {
+  if (!settings.coordinates) throw new Error("Set location in plugin settings.");
   const payload = await requestSchedule(scheduleUrl(date, settings), forceRefresh);
   const value = payload.data?.timings?.Fajr;
   const base = typeof value === "string" ? parseTime(value) : null;
@@ -148,11 +162,11 @@ export async function loadSchedule(settings: Settings, now = new Date(), options
   let payload = await requestSchedule(scheduleUrl(requestedDate, settings), forceRefresh);
   // The API determines timezone from coordinates. If device and location are on
   // different calendar days, refetch using the location's date before using timings.
-  let timeZone = validTimeZone(payload.data.meta?.timezone || payload.data.meta?.timezonestring) ?? timeZoneHint;
+  let timeZone = validTimeZone(payload.data?.meta?.timezone || payload.data?.meta?.timezonestring) ?? timeZoneHint;
   const locationDate = dateAtLocation(now, timeZone);
   if (locationDate !== requestedDate) {
     payload = await requestSchedule(scheduleUrl(locationDate, settings), forceRefresh);
-    timeZone = validTimeZone(payload.data.meta?.timezone || payload.data.meta?.timezonestring) ?? timeZone;
+    timeZone = validTimeZone(payload.data?.meta?.timezone || payload.data?.meta?.timezonestring) ?? timeZone;
   }
   if (timeZone) rememberTimeZone(settings, timeZone);
 

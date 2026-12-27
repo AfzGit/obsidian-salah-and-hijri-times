@@ -48,7 +48,12 @@ measure("locationDateParts (stable zone)", () => {
   for (const now of dates) sum += locationDateParts(now, zone).minute;
   return sum;
 }, dates.length);
-if (oldResult !== trackerResult) throw new Error("Tracker result differs from nextEvent.");
+const oldDeltas = dates.map(now => nextEvent(events, now, zone)?.delta);
+const compareTracker = new NextEventTracker();
+const trackerDeltas = dates.map(now => compareTracker.next(events, now, zone)?.delta);
+if (oldResult !== trackerResult || oldDeltas.length !== trackerDeltas.length || oldDeltas.some((value, index) => value !== trackerDeltas[index])) {
+  throw new Error("Tracker result differs from nextEvent.");
+}
 `;
 await build({
   stdin: { contents: source, resolveDir: root, sourcefile: "benchmark-time.ts", loader: "ts" },

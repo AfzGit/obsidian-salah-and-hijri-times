@@ -7,6 +7,7 @@ import {
   formatClock,
   formatClockText,
   formatTime,
+  localMinuteIndex,
   nextEvent,
   nextOccurrenceInstant,
   parseTime,
@@ -42,7 +43,7 @@ import {
   shouldNotifySpecialDay,
   specialDaysForDay,
 } from "../src/islamic-events";
-import { resolveJumuahTimes } from "../src/jumuah";
+import { jumuahRuleForSelection, resolveJumuahTimes } from "../src/jumuah";
 import { buildConfiguredEvents, buildFallbackEvents } from "../src/schedule-events";
 import { CoalescedWriter } from "../src/persistence";
 import { LruCache, RequestCache, calendarMonthCacheKey, monthKeyFromDateKey } from "../src/calendar-cache";
@@ -50,13 +51,14 @@ import { usableCachedSchedule } from "../src/schedule-cache";
 import { NotificationLedger } from "../src/notification-ledger";
 import { specialDayNoticeKey, shouldShowHijriMonthReminder } from "../src/hijri-reminders";
 import { fetchJson, HTTP_ATTEMPTS, HTTP_RETRY_DELAY_MS, isRetryableStatus } from "../src/http";
-import { mergeSettings, DEFAULTS } from "../src/settings";
-import { EVENT_RULE_DEFAULTS, setRuleToggle } from "../src/event-rules";
+import { mergeSettings, DEFAULTS, MAX_REFRESH_MINUTES, MIN_REFRESH_MINUTES } from "../src/settings";
+import { CALENDAR_RULE_DEFAULTS, EVENT_RULE_DEFAULTS, setRuleToggle } from "../src/event-rules";
+import { renderStatusTemplate, resetStatusTemplate } from "../src/status-template";
 import { resolveCalendarView } from "../src/calendar-fallback";
 import { parseIpLocation, validCoordinates } from "../src/coordinates";
 import { parseCoordinateInput, parseIntegerInput } from "../src/settings-values";
 import { clampTimeWheelIndex, timeWheelIndexFromScroll, timeWheelScrollTop, TIME_WHEEL_ROW_HEIGHT } from "../src/time-wheel";
-import type { CalendarHighlightSettings, Schedule, Settings } from "../src/types";
+import type { CalendarHighlightSettings, EventNotificationRule, Schedule, Settings } from "../src/types";
 
 let seedState = 0x5eed1234;
 function random(): number {
@@ -90,6 +92,14 @@ describe("invariant: clock parsing and formatting", () => {
       assert.ok(hour >= 1 && hour <= 12);
       assert.equal((hour % 12 + (match[3] === "pm" ? 12 : 0)) * 60 + Number(match[2]), minute);
     }
+  });
+
+  it("handles fractional and non-finite minute inputs safely", () => {
+    assert.equal(formatTime(750.5), "12:30");
+    assert.equal(formatTime(Number.NaN), "00:00");
+    assert.equal(formatTime(Number.POSITIVE_INFINITY), "00:00");
+    assert.equal(formatClock(750.5, true), "12:30");
+    assert.equal(formatClock(Number.NaN, false), "12:00 am");
   });
 
   it("normalizes every offset modulo a day", () => {
@@ -173,6 +183,10 @@ describe("invariant: timezone date and instant conversion", () => {
       assert.equal(locationDateKey(instant, zone), `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`);
     }
     assert.equal(dateAtLocation(instant, "Not/A_Zone"), dateAtLocation(instant));
+    assert.equal(locationDateParts(new Date("0050-01-01T00:00:00Z"), "UTC").year, 50);
+    assert.equal(normalizeCalendarDateKey("1-1-0099"), "99-1-1");
+    assert.equal(parseCalendarDate("01-01-0099").getFullYear(), 99);
+    assert.equal(localMinuteIndex(new Date("2026-01-01T00:05:00Z"), "UTC") - localMinuteIndex(new Date("2026-01-01T00:00:00Z"), "UTC"), 5);
   });
 
   it("zonedDateTimeToInstant round-trips existent local wall times", () => {
@@ -310,6 +324,17 @@ describe("invariant: next event calculation", () => {
     assert.equal(result?.name, "good");
   });
 
+  it("never returns a past occurrence around a midnight-crossing DST gap", () => {
+    const now = new Date("2025-04-24T21:50:00Z");
+    const target = nextOccurrenceInstant(0, now, "Africa/Cairo");
+    assert.equal(target.toISOString(), "2025-04-24T22:00:00.000Z");
+    assert.ok(target.getTime() > now.getTime());
+    const next = nextEvent([{ name: "Midnight", time: "00:00" }], now, "Africa/Cairo");
+    assert.ok(next && next.delta > 0);
+    assert.deepEqual(new NextEventTracker().next([{ name: "Midnight", time: "00:00" }], now, "Africa/Cairo"), next);
+    assert.equal(createNextOccurrenceResolver(now, "Africa/Cairo")(0).getTime(), target.getTime());
+  });
+
   it("resolves fall-back overlaps to the earliest future occurrence and keeps the tracker in sync", () => {
     const ny = "America/New_York";
     const late = new Date("2025-11-02T06:20:00Z");
@@ -348,6 +373,8 @@ describe("invariant: Hijri rollover and calendar data", () => {
       assert.equal(hijriAdjustmentForNow(3, "maghrib", minute, "bad"), 3);
       assert.equal(hijriAdjustmentForNow(3, "maghrib", minute, "24:00"), 3);
     }
+    assert.equal(hijriAdjustmentForNow(2, "maghrib", 1080, "18:00 (IST)"), 3);
+    assert.equal(hijriAdjustmentForNow(2, "maghrib", 1080, "18:305"), 2);
   });
 
   it("night time bounds stay within the night and match mirrored fractions", () => {
@@ -393,7 +420,7 @@ describe("invariant: Hijri rollover and calendar data", () => {
     assert.deepEqual(entries.map(entry => entry.dateKey), ["2026-3-2", "2026-3-5", "2026-3-10"]);
     for (const badDay of [0, 31, -1, NaN]) assert.throws(() => mapCalendarDates([make(1, 1, badDay)]));
     for (const badMonth of [0, 13, NaN]) assert.throws(() => mapCalendarDates([make(1, 1, 1, badMonth)]));
-    for (const badText of ["0", "-5", "1e1", "0x10", " 1 "]) {
+    for (const badText of ["0", "-5", "1e1", "0x10", " 1 ", "99999999999999999999", "9".repeat(400)]) {
       assert.throws(() => mapCalendarDates([make(1, 1, badText)]));
       assert.throws(() => mapCalendarDates([make(1, 1, 1, 9, badText)]));
       assert.throws(() => mapCalendarDates([make(1, 1, 1, badText)]));
@@ -413,6 +440,17 @@ describe("invariant: Hijri rollover and calendar data", () => {
 });
 
 describe("invariant: Jumu'ah and configured events", () => {
+  it("prevents self-referential Jumu'ah dropdown selections", () => {
+    assert.deepEqual(
+      jumuahRuleForSelection("offset-jumuah", { mode: "offset", minutes: 10, from: "Khutbah" }, "Khutbah"),
+      { mode: "offset", minutes: 10, from: "Khutbah" },
+    );
+    assert.deepEqual(
+      jumuahRuleForSelection("offset-khutbah", { mode: "offset", minutes: 10, from: "Dhuhr" }, "Dhuhr"),
+      { mode: "offset", minutes: 10, from: "Dhuhr" },
+    );
+  });
+
   it("rejects malformed Jumu'ah clock strings and non-integer offsets", () => {
     const times = [{ name: "Dhuhr", time: "12:10" }];
     const base = { enabled: true, iqama: { mode: "disabled" as const } };
@@ -627,6 +665,75 @@ describe("invariant: caches, persistence, notifications, and settings", () => {
     assert.equal(monthKeyFromDateKey("2026-3-1"), "2026-3");
   });
 
+  it("persists snapshots even when a custom serializer is not JSON", async () => {
+    const saved: Array<{ value: number }> = [];
+    const writer = new CoalescedWriter<{ value: number }>({
+      read: () => ({ value: 1 }),
+      save: async value => { saved.push(value); },
+      serialize: value => `id=${value.value}`,
+      timers: { setTimeout: () => 0, clearTimeout: () => undefined },
+    });
+    await writer.flush();
+    await writer.flush();
+    assert.deepEqual(saved, [{ value: 1 }]);
+  });
+
+  it("renders status tokens safely and reuses DOM nodes between updates", () => {
+    class FakeText {
+      textContent: string;
+      constructor(text = "") { this.textContent = text; }
+    }
+    class FakeElement {
+      className = "";
+      textContent = "";
+      readonly style = {
+        values: new Map<string, string>(),
+        setProperty(name: string, value: string) { this.values.set(name, value); },
+      };
+    }
+    const document = {
+      createTextNode: (text: string) => new FakeText(text),
+      createElement: () => new FakeElement(),
+      createDocumentFragment: () => {
+        const children: unknown[] = [];
+        return { children, append(...items: unknown[]) { children.push(...items); } };
+      },
+    };
+    const container = {
+      ownerDocument: document,
+      childNodes: [] as unknown[],
+      replaceChildren(fragment: { children: unknown[] }) { this.childNodes = [...fragment.children]; },
+    };
+    const schedule: Schedule = {
+      prayers: [{ name: "Fajr", time: "05:00" }],
+      hijriDate: "1 Rajab 1448 AH",
+      hijriNumeric: "01/07/1448",
+      hijriMonth: "07",
+      locationName: "Home",
+      weekday: 1,
+    };
+    const element = container as unknown as HTMLElement;
+    const first = { name: "Fajr", time: "05:00", delta: 60_000 };
+    renderStatusTemplate(element, "{constructor} {unknown} {next} {countdown}", first, schedule, "#ff0000", false);
+    const firstNodes = [...container.childNodes];
+    const text = () => container.childNodes.map(node => (node as { textContent?: string }).textContent ?? "").join("");
+    assert.ok(text().includes("{constructor}"));
+    assert.ok(text().includes("{unknown}"));
+    assert.ok(text().includes("Fajr"));
+    assert.ok(text().includes("1m"));
+    const countdownNode = container.childNodes.find((node): node is FakeElement => node instanceof FakeElement);
+    assert.equal(countdownNode?.style.values.get("--salah-countdown-color"), "#ff0000");
+
+    const second = { name: "Dhuhr", time: "12:00", delta: 120_000 };
+    renderStatusTemplate(element, "{constructor} {unknown} {next} {countdown}", second, schedule, "#00ff00", false);
+    assert.equal(container.childNodes.length, firstNodes.length);
+    container.childNodes.forEach((node, index) => assert.equal(node, firstNodes[index]));
+    assert.ok(text().includes("Dhuhr"));
+    assert.ok(text().includes("2m"));
+    assert.equal(countdownNode?.style.values.get("--salah-countdown-color"), "#00ff00");
+    resetStatusTemplate(element);
+  });
+
   it("CoalescedWriter always persists the latest state in order after arbitrary schedules", async () => {
     for (let round = 0; round < 25; round++) {
       const state = { value: 0 };
@@ -698,6 +805,28 @@ describe("invariant: caches, persistence, notifications, and settings", () => {
     assert.equal(usableCachedSchedule({ ...baseCached, latitudeAdjustmentMethod: "0" }, validContext), null);
     assert.equal(usableCachedSchedule({ ...baseCached, fetchedAt: Number.NaN }, { ...validContext, now: new Date(Number.NaN) }), null);
     assert.equal(usableCachedSchedule(baseCached, { ...validContext, now: new Date(Number.NaN) }), null);
+    assert.equal(usableCachedSchedule({ ...baseCached, schedule: { ...baseCached.schedule, hijriNumeric: "99/99/0000" } }, validContext), null);
+    assert.equal(usableCachedSchedule({ ...baseCached, schedule: { ...baseCached.schedule, hijriDate: " " } }, validContext), null);
+    const signatureContext = {
+      ...validContext,
+      prayerTimeOffsets: { Fajr: 5 },
+      hijriOffset: 1,
+      hijriRollover: "midnight" as const,
+      locationName: "Home",
+    };
+    assert.equal(usableCachedSchedule({ ...baseCached, schedule: { ...baseCached.schedule, locationName: "Home" } }, signatureContext), null);
+    const signed = {
+      ...baseCached,
+      schedule: { ...baseCached.schedule, locationName: "Home" },
+      prayerTimeOffsets: { Fajr: 5 },
+      hijriOffset: 1,
+      hijriRollover: "midnight" as const,
+    };
+    assert.ok(usableCachedSchedule(signed, signatureContext));
+    assert.equal(usableCachedSchedule({ ...signed, prayerTimeOffsets: { Fajr: 6 } }, signatureContext), null);
+    assert.equal(usableCachedSchedule({ ...signed, hijriOffset: 0 }, signatureContext), null);
+    assert.equal(usableCachedSchedule({ ...signed, hijriRollover: "maghrib" }, signatureContext), null);
+    assert.equal(usableCachedSchedule({ ...signed, schedule: { ...signed.schedule, locationName: "Other" } }, signatureContext), null);
   });
 
   it("notification ledger remembers keys idempotently and bounds persisted keys", () => {
@@ -728,6 +857,8 @@ describe("invariant: caches, persistence, notifications, and settings", () => {
     }
     assert.equal(shouldShowHijriMonthReminder("10/01/1448", 8, true, ""), null);
     assert.equal(shouldShowHijriMonthReminder("01/13/1448", 8, true, ""), null);
+    assert.equal(shouldShowHijriMonthReminder("01/04/1448", Number.NaN, true, ""), null);
+    assert.equal(shouldShowHijriMonthReminder("01/04/1448", 24, true, ""), null);
     for (let day = 1; day <= 30; day++) {
       const key = specialDayNoticeKey(`${String(day).padStart(2, "0")}/01/1448`, "ashura");
       assert.equal(key, `hijri|1448-01-${String(day).padStart(2, "0")}|calendar|ashura`);
@@ -826,6 +957,42 @@ describe("invariant: caches, persistence, notifications, and settings", () => {
     assert.deepEqual(corrupt.iqama.Asr, { mode: "offset", minutes: 10 });
     assert.deepEqual(corrupt.jumuah.khutbah, { mode: "fixed", time: "13:00" });
     assert.deepEqual(corrupt.jumuah.iqama, { mode: "offset", minutes: 15, from: "Khutbah" });
+
+    const scalars = mergeSettings({
+      hijriOffset: 0.5,
+      refreshMinutes: "abc",
+      statusTemplate: {},
+      calculationMethod: "1",
+      countdownRedColor: "not-a-color",
+      notificationVolume: 101,
+      iqama: { Fajr: { mode: "offset", minutes: 10.5 }, Unknown: { mode: "fixed", time: "05:00" } },
+      jumuah: { enabled: "yes", khutbah: { mode: "offset", minutes: 5.5, from: "Dhuhr" }, iqama: { mode: "fixed", time: "bad" } },
+      calendarHighlights: { special: "false", specialEvents: { ashura: "false" }, weekdays: { "5": "false" }, colors: { ashura: 42 } },
+    });
+    assert.equal(scalars.hijriOffset, 0);
+    assert.equal(scalars.refreshMinutes, 30);
+    assert.equal(typeof scalars.statusTemplate, "string");
+    assert.equal(scalars.calculationMethod, 1);
+    assert.equal(scalars.countdownRedColor, DEFAULTS.countdownRedColor);
+    assert.equal(scalars.notificationVolume, 35);
+    assert.deepEqual(scalars.iqama.Fajr, { mode: "disabled" });
+    assert.equal(scalars.iqama.Unknown, undefined);
+    assert.equal(scalars.jumuah.enabled, true);
+    assert.deepEqual(scalars.jumuah.khutbah, { mode: "disabled" });
+    assert.deepEqual(scalars.jumuah.iqama, { mode: "disabled" });
+    assert.equal(scalars.calendarHighlights.special, true);
+    assert.equal(scalars.calendarHighlights.specialEvents.ashura, true);
+    assert.equal(scalars.calendarHighlights.weekdays["5"], undefined);
+    assert.equal(scalars.calendarHighlights.colors.ashura, DEFAULTS.calendarHighlights.colors.ashura);
+    assert.equal(mergeSettings({ refreshMinutes: 40000 }).refreshMinutes, MAX_REFRESH_MINUTES);
+    assert.equal(mergeSettings({ refreshMinutes: 1 }).refreshMinutes, MIN_REFRESH_MINUTES);
+  });
+
+  it("partial notification rules inherit missing defaults on toggle", () => {
+    const partial = { k: { reached: true } } as unknown as Record<string, EventNotificationRule>;
+    assert.deepEqual(setRuleToggle(partial, "k", "reached", false)["k"], { reached: false, advance: true });
+    assert.deepEqual(setRuleToggle({}, "k", "reached", false)["k"], { reached: false, advance: true });
+    assert.deepEqual(setRuleToggle({}, "calendar|ashura", "reached", false, CALENDAR_RULE_DEFAULTS)["calendar|ashura"], { reached: false, advance: false });
   });
 
   it("rule toggles preserve all unrelated fields and never mutate the input", () => {
@@ -853,9 +1020,12 @@ describe("invariant: caches, persistence, notifications, and settings", () => {
     }
     assert.equal(parseIntegerInput("5", Number.NaN, Number.NaN), null);
     assert.equal(parseIntegerInput("5", 0, Number.POSITIVE_INFINITY), null);
+    assert.equal(parseIntegerInput("9007199254740993", 0, Number.MAX_SAFE_INTEGER), null);
+    assert.equal(Object.is(parseIntegerInput("-0", 0, 10), -0), false);
     assert.ok(Number.isNaN(parseCoordinateInput("")));
     assert.ok(Number.isNaN(parseCoordinateInput("0x10")));
     assert.equal(parseCoordinateInput(" -74.0060 "), -74.006);
+    assert.deepEqual(parseIpLocation({ latitude: 1, longitude: 2, city: "   " }), { coordinates: { latitude: 1, longitude: 2 }, name: "Approximate IP location" });
     for (let index = 0; index < 1000; index++) {
       const coordinate = { latitude: random() * 180 - 90, longitude: random() * 360 - 180 };
       assert.equal(validCoordinates(coordinate), Number.isFinite(coordinate.latitude) && Number.isFinite(coordinate.longitude) && Math.abs(coordinate.latitude) <= 90 && Math.abs(coordinate.longitude) <= 180);
@@ -896,5 +1066,7 @@ describe("invariant: caches, persistence, notifications, and settings", () => {
     assert.equal(timeWheelIndexFromScroll(Number.NaN, 38, 24), 0);
     assert.equal(timeWheelIndexFromScroll(9999, 38, 2.5), 1);
     assert.equal(timeWheelIndexFromScroll(0, 0, 24), 0);
+    assert.equal(timeWheelIndexFromScroll(100, 38, 0), 0);
+    assert.equal(timeWheelIndexFromScroll(100, 38, Number.NaN), 0);
   });
 });

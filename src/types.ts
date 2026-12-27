@@ -34,6 +34,12 @@ export interface CachedSchedule {
   calculationMethod: number;
 
   latitudeAdjustmentMethod?: number;
+
+  prayerTimeOffsets?: Record<string, number>;
+
+  hijriOffset?: number;
+
+  hijriRollover?: "maghrib" | "midnight";
 }
 
 export interface EventNotificationRule { reached: boolean; advance: boolean }

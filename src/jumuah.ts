@@ -71,7 +71,11 @@ export function jumuahRuleForSelection(
   if (selection === "fixed") return current.mode === "fixed" ? current : { mode: "fixed", time: "13:00" };
   if (selection.startsWith("offset-")) {
     const target = selection.slice("offset-".length);
-    const from = target === "dhuhr" ? "Dhuhr" : target === "khutbah" ? "Khutbah" : target === "jumuah" ? "Jumuah" : defaultFrom;
+    let from: "Dhuhr" | "Khutbah" | "Jumuah";
+    if (target === "dhuhr") from = "Dhuhr";
+    else if (target === "khutbah") from = defaultFrom === "Dhuhr" ? "Dhuhr" : "Khutbah";
+    else if (target === "jumuah") from = defaultFrom === "Khutbah" ? "Khutbah" : "Jumuah";
+    else from = defaultFrom;
     return { mode: "offset", minutes, from };
   }
   return { mode: "disabled" };

@@ -12,6 +12,18 @@ export interface GeocodedPlace {
 
 type GeocodingResponse = { results?: GeocodedPlace[] };
 
+const SEARCH_TIMEOUT_MS = 10_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error("Location search timed out.")), ms);
+    promise.then(
+      value => { window.clearTimeout(timer); resolve(value); },
+      (error: unknown) => { window.clearTimeout(timer); reject(error instanceof Error ? error : new Error(String(error))); },
+    );
+  });
+}
+
 export class LocationSearchModal extends SuggestModal<GeocodedPlace> {
   private searchVersion = 0;
   private debounceTimer = 0;
@@ -46,13 +58,15 @@ export class LocationSearchModal extends SuggestModal<GeocodedPlace> {
 
     const params = new URLSearchParams({ name: term, count: "12", language: "en", format: "json" });
     try {
-      const response = await requestUrl({
+      const response = await withTimeout(requestUrl({
         url: "https://geocoding-api.open-meteo.com/v1/search?" + params.toString(),
         method: "GET",
-      });
+      }), SEARCH_TIMEOUT_MS);
       if (version !== this.searchVersion) return [];
-      const result = response.json as GeocodingResponse;
-      return (result.results || []).filter(place =>
+      if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}.`);
+      const result = response.json as GeocodingResponse | null;
+      const results = Array.isArray(result?.results) ? result.results : [];
+      return results.filter(place =>
         Number.isFinite(place.latitude) && Number.isFinite(place.longitude),
       );
     } catch (error) {

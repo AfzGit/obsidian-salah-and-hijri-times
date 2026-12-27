@@ -41,7 +41,7 @@ function makeFixture(files: Record<string, string> = {}): string {
 
 function copyRepoFiles(root: string, relativePaths: string[]): void {
   for (const relativePath of relativePaths) {
-    writeFile(root, relativePath, readFileSync(path.join(repoRoot, relativePath), "utf8"));
+    writeFile(root, relativePath, readFileSync(path.join(repoRoot, relativePath), "utf8").replace(/\r\n/g, "\n"));
   }
 }
 
@@ -138,6 +138,15 @@ describe("repo guard mutation proofs", () => {
     const processUse = makeFixture(files());
     editFile(processUse, "main.ts", (text) => `${text}export const env = process.env;\n`);
     assert.throws(() => runCheck("runtime-node-free", processUse), /references Node global "process"/);
+    const nestedFile = makeFixture(files());
+    writeFile(nestedFile, "src/nested/deep.ts", "export const env = process.env.X;\n");
+    assert.throws(() => runCheck("runtime-node-free", nestedFile), /references Node global "process"/);
+    const templateUse = makeFixture(files());
+    editFile(templateUse, "src/ok.ts", (text) => `${text}export const env = \`prefix-\${process.env.X}\`;\n`);
+    assert.throws(() => runCheck("runtime-node-free", templateUse), /references Node global "process"/);
+    const typeOnly = makeFixture(files());
+    editFile(typeOnly, "src/ok.ts", (text) => `import type { Stats } from "node:fs";\n${text}export type Value = Stats;\n`);
+    assert.doesNotThrow(() => runCheck("runtime-node-free", typeOnly));
     const desktopOnly = makeFixture(files());
     editFile(desktopOnly, "manifest.json", (text) => text.replace("false", "true"));
     assert.throws(() => runCheck("runtime-node-free", desktopOnly), /isDesktopOnly/);
@@ -168,6 +177,7 @@ describe("repo guard mutation proofs", () => {
       ["test", (text: string) => text.replace(/^\s*- name: Run tests\n\s*run: npm test\n/m, "")],
       ["build", (text: string) => text.replace(/^\s*- name: Build plugin\n\s*run: npm run build\n/m, "")],
       ["release-notes", (text: string) => text.replace(/^\s*- name: Extract release notes[\s\S]*?run: node release-notes\.mjs[^\n]*\n/m, "")],
+      ["release-notes ref", (text: string) => text.replace("node release-notes.mjs \"$GITHUB_REF_NAME\"", "node release-notes.mjs \"$tag\"")],
       ["tag check", (text: string) => text.replace(/if \[ "\$tag" != "\$version" \]; then[\s\S]*?fi\n/, "")],
       ["asset main.js", (text: string) => text.replace(/main\.js manifest\.json styles\.css/g, "manifest.json styles.css")],
       ["asset styles.css", (text: string) => text.replace(/main\.js manifest\.json styles\.css/g, "main.js manifest.json")],
@@ -369,6 +379,12 @@ describe("repo guard mutation proofs", () => {
     const oldTest = fixture();
     editFile(oldTest, "package.json", (text) => text.replace("node scripts/run-tests.mjs", "esbuild tests/plugin.test.ts"));
     assert.throws(() => runCheck("package-scripts", oldTest), /test script/);
+    const warningLint = fixture();
+    editFile(warningLint, "package.json", (text) => text.replace("eslint . --max-warnings=0", "eslint ."));
+    assert.throws(() => runCheck("package-scripts", warningLint), /max-warnings=0/);
+    const noEngines = fixture();
+    editFile(noEngines, "package.json", (text) => text.replace(/\s*"engines": \{[\s\S]*?\},/, ""));
+    assert.throws(() => runCheck("package-scripts", noEngines), /engines\.node/);
   });
 
   it("tests-node-compatible rejects tests that reach Obsidian or main.ts", () => {

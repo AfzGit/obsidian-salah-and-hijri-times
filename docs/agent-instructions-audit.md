@@ -16,23 +16,24 @@ This audit reduces prose agent rules to executable checks, tests, lint, and scri
 | Category | Files | Lines | Words | Chars | Est. tokens |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **Baseline: AGENTS.md** | 1 | 88 | 1117 | 7935 | 1984 |
-| **Final: AGENTS.md** | 1 | 44 | 406 | 2969 | 743 |
+| **Final: AGENTS.md** | 1 | 44 | 413 | 3028 | 757 |
 | **Baseline: project skills (`.agents/skills/afz`) — 10 files** | 10 | 527 | 3324 | 20938 | 5239 |
 | **Final: project skills (`.agents/skills/afz`) — 10 files** | 10 | 285 | 2396 | 15587 | 3900 |
 | **Baseline: architecture/docs (`docs/architecture.md`, `docs/details.md`)** | 2 | 252 | 4999 | 34842 | 8711 |
-| **Final: architecture/docs** | 2 | 267 | 5328 | 37749 | 9438 |
+| **Final: architecture/docs** | 2 | 272 | 5581 | 39543 | 9886 |
 | **Baseline: README.md (whole)** | 1 | 75 | 820 | 6275 | 1569 |
-| **Final: README.md (whole)** | 1 | 77 | 836 | 6420 | 1605 |
+| **Final: README.md (whole)** | 1 | 77 | 860 | 6557 | 1640 |
 | **Baseline: README.md (developer section)** | 1 | 10 | 57 | 367 | 92 |
-| **Final: README.md (developer section)** | 1 | 12 | 73 | 512 | 128 |
+| **Final: README.md (developer section)** | 1 | 12 | 83 | 579 | 145 |
 | **Baseline: vendored skills (agent docs)** | 151 | 3601 | 48032 | 303659 | 75973 |
 | **Final: vendored skills (agent docs)** | 151 | 3601 | 48032 | 303659 | 75973 |
 | **Baseline: vendored skills (all tracked files)** | 665 | 42308 | 207337 | 3748605 | 937395 |
 | **Final: vendored skills (all tracked files)** | 665 | 42308 | 207337 | 3748605 | 937395 |
+| **Final: audit report (working tree)** | 1 | 100 | 1666 | 11412 | 2853 |
 | **Baseline: core total (AGENTS + afz skills + docs + README)** | 14 | 942 | 10260 | 69990 | 17503 |
-| **Final: core total** | 14 | 673 | 8966 | 62725 | 15686 |
+| **Final: core total** | 14 | 678 | 9250 | 64715 | 16183 |
 
-Audit-owned text (AGENTS.md + project `afz` skills) went from 1,642 lines / 4,441 words / 28,873 chars / ~7,223 est. tokens to 329 lines / 2,802 words / 18,556 chars / ~4,643 est. tokens: **−53% lines, −37% words, −36% estimated tokens**.
+Audit-owned text (AGENTS.md + project `afz` skills) went from 1,642 lines / 4,441 words / 28,873 chars / ~7,223 est. tokens to 329 lines / 2,809 words / 18,615 chars / ~4,657 est. tokens: **−53% lines, −37% words, −35% estimated tokens**.
 
 ### Per-skill measurements (`.agents/skills/afz`)
 

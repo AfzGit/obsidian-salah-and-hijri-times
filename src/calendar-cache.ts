@@ -14,10 +14,10 @@ export class LruCache<K, V> {
   }
 
   get(key: K): V | undefined {
-    if (!this.entries.has(key)) return undefined;
-    const value = this.entries.get(key) as V;
+    const value = this.entries.get(key);
+    if (value === undefined && !this.entries.has(key)) return undefined;
     this.entries.delete(key);
-    this.entries.set(key, value);
+    this.entries.set(key, value as V);
     return value;
   }
 
@@ -56,6 +56,7 @@ export class RequestCache<K, V> {
   private readonly cache: LruCache<K, V>;
   private readonly pending = new Map<K, Promise<V>>();
   private readonly generations = new Map<K, number>();
+  private generationCounter = 0;
 
   constructor(capacity: number) {
     this.cache = new LruCache<K, V>(capacity);
@@ -74,7 +75,8 @@ export class RequestCache<K, V> {
   }
 
   load(key: K, loader: () => Promise<V>): Promise<V> {
-    if (this.cache.has(key)) return Promise.resolve(this.cache.get(key) as V);
+    const cached = this.cache.get(key);
+    if (cached !== undefined || this.cache.has(key)) return Promise.resolve(cached as V);
     const inFlight = this.pending.get(key);
     if (inFlight) return inFlight;
     return this.start(key, loader);
@@ -85,7 +87,7 @@ export class RequestCache<K, V> {
   }
 
   private start(key: K, loader: () => Promise<V>): Promise<V> {
-    const generation = (this.generations.get(key) ?? 0) + 1;
+    const generation = ++this.generationCounter;
     this.generations.set(key, generation);
     let resolveRequest!: (value: V) => void;
     let rejectRequest!: (error: unknown) => void;
@@ -94,7 +96,10 @@ export class RequestCache<K, V> {
       rejectRequest = reject;
     });
     const cleanup = (): void => {
-      if (this.generations.get(key) === generation) this.pending.delete(key);
+      if (this.generations.get(key) === generation) {
+        this.pending.delete(key);
+        this.generations.delete(key);
+      }
     };
     this.pending.set(key, request);
     let loaded: Promise<V>;

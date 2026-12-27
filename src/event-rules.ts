@@ -12,6 +12,10 @@ export function setRuleToggle(
   enabled: boolean,
   defaults: EventNotificationRule = EVENT_RULE_DEFAULTS,
 ): Record<string, EventNotificationRule> {
-  const current = rules[key] ?? defaults;
+  const existing = rules[key];
+  const current: EventNotificationRule = {
+    reached: existing?.reached ?? defaults.reached,
+    advance: existing?.advance ?? defaults.advance,
+  };
   return { ...rules, [key]: { ...current, [field]: enabled } };
 }

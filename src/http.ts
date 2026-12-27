@@ -18,7 +18,10 @@ export function isRetryableStatus(status: number): boolean {
 }
 
 const realSleep: Sleep = ms => new Promise<void>(resolve => {
-
+  if (typeof window === "undefined") {
+    void Promise.resolve().then(resolve);
+    return;
+  }
   window.setTimeout(resolve, ms);
 });
 

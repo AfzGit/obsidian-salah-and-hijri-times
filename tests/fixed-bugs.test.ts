@@ -955,10 +955,9 @@ describe("1.0.4 IP location validation, timeouts, placeholders, and failure hint
     assert.match(normalized, /if \(response\.status < 200 \|\| response\.status >= 300\) throw new Error\(`HTTP \$\{response\.status\}\.`\)/);
     assert.match(normalized, /providers\.map\(provider => withTimeout\(provider\.load\(\), provider\.name\)/);
     assert.match(normalized, /await firstSuccessful\(attempts\)/);
-    assert.ok(locationTs.includes("Automatic location detection failed. Enter latitude and longitude in plugin settings."));
-    const failNoticeBody = normalized.slice(normalized.indexOf("new Notice(\"Automatic location detection failed"));
-    assert.ok(failNoticeBody.includes("throw new Error(\"No IP location provider returned valid coordinates.\")"));
+    assert.ok(normalized.includes("throw new Error(\"No IP location provider returned valid coordinates.\")"));
     const detectAgain = normalizeWhitespace(methodBody(mainTs, "detectAgain"));
+    assert.ok(detectAgain.includes("Automatic location detection failed. Enter latitude and longitude in plugin settings."));
     assert.ok(detectAgain.includes("this.renderStatus();"));
     const renderStatus = normalizeWhitespace(methodBody(mainTs, "renderStatus"));
     assert.ok(renderStatus.includes("this.showStatusMessage(\"Salah: set location\");"));
@@ -1350,7 +1349,11 @@ function expectedJumuahSelection(selection: string, current: JumuahRule, default
   if (selection === "fixed") return current.mode === "fixed" ? current : { mode: "fixed", time: "13:00" };
   if (selection.startsWith("offset-")) {
     const target = selection.slice("offset-".length);
-    const from = target === "dhuhr" ? "Dhuhr" : target === "khutbah" ? "Khutbah" : target === "jumuah" ? "Jumuah" : defaultFrom;
+    let from: "Dhuhr" | "Khutbah" | "Jumuah";
+    if (target === "dhuhr") from = "Dhuhr";
+    else if (target === "khutbah") from = defaultFrom === "Dhuhr" ? "Dhuhr" : "Khutbah";
+    else if (target === "jumuah") from = defaultFrom === "Khutbah" ? "Khutbah" : "Jumuah";
+    else from = defaultFrom;
     return { mode: "offset", minutes, from };
   }
   return { mode: "disabled" };
@@ -1405,8 +1408,17 @@ describe("1.1.0 and 1.3.2 Jumu'ah cycles, disabled dash, and Friday schedule row
       defaultFrom: rng.pick(["Dhuhr", "Khutbah", "Jumuah"] as const),
     }), ({ selection, current, defaultFrom }) => {
       assert.deepEqual(jumuahRuleForSelection(selection, current, defaultFrom), expectedJumuahSelection(selection, current, defaultFrom));
-      assert.deepEqual(jumuahRuleForSelection(jumuahRuleSelection(current), current, defaultFrom), current);
+      const roundTrip = jumuahRuleForSelection(jumuahRuleSelection(current), current, defaultFrom);
+      assert.deepEqual(roundTrip, expectedJumuahSelection(jumuahRuleSelection(current), current, defaultFrom));
     });
+    assert.deepEqual(
+      jumuahRuleForSelection("offset-jumuah", { mode: "offset", minutes: 10, from: "Khutbah" }, "Khutbah"),
+      { mode: "offset", minutes: 10, from: "Khutbah" },
+    );
+    assert.deepEqual(
+      jumuahRuleForSelection("offset-khutbah", { mode: "offset", minutes: 10, from: "Dhuhr" }, "Dhuhr"),
+      { mode: "offset", minutes: 10, from: "Dhuhr" },
+    );
   });
 
   it("builds configured events for arbitrary settings, including Friday Dhuhr plus Jumu'ah", () => {
@@ -1734,7 +1746,7 @@ describe("1.1.0 and 1.3.2 Islamic calendar events, notices, and month reminders"
     const normalized = normalizeWhitespace(settingsSource);
     assert.ok(normalized.includes("for (const id of HOLY_MONTH_HIGHLIGHT_IDS)"));
     assert.ok(normalized.includes("legacySpecialEvents?.[\"holy-month\"]"));
-    assert.ok(normalized.includes("delete highlights.specialEvents[\"holy-month\"]") || normalized.includes("delete this.settings.calendarHighlights.specialEvents[\"holy-month\"]"));
+    assert.ok(normalized.includes("delete specialEvents[\"holy-month\"]") || normalized.includes("delete highlights.specialEvents[\"holy-month\"]") || normalized.includes("delete this.settings.calendarHighlights.specialEvents[\"holy-month\"]"));
   });
 });
 
@@ -1871,7 +1883,7 @@ describe("1.3.2 notification toggles, ledger, blank inputs, and 24-hour formatti
     assert.ok(locationSettings.includes("this.plugin.setLocation({ latitude, longitude }, locationName || \"Manual location\").then(() =>"));
     assert.ok(locationSettings.includes("parseIntegerInput(value, -30, 30)"));
     assert.ok(locationSettings.includes("parseIntegerInput(value, -180, 180)"));
-    assert.ok(locationSettings.includes("parseIntegerInput(value, 5, Number.MAX_SAFE_INTEGER)"));
+    assert.ok(locationSettings.includes("parseIntegerInput(value, MIN_REFRESH_MINUTES, MAX_REFRESH_MINUTES)"));
     assert.ok(locationSettings.includes("parseIntegerInput(value, min, max)"));
     assert.equal(locationSettings.includes("Number(hijriState.input?.value)"), false);
   });
@@ -2976,10 +2988,11 @@ describe("1.3.0 to 1.4.0 runtime caching, refresh recovery, and service fallback
     assert.ok(onload.includes("onError: error => console.error(\"Salah & Hijri Times: couldn't save settings.\", error)"));
 
     const queue = normalizeWhitespace(methodBody(mainTs, "queueSettingsChange"));
-    assert.ok(queue.includes("this.settingsRevision++;"));
+    assert.ok(queue.includes("this.invalidateEventCaches();"));
     assert.ok(queue.includes("this.settingsWriter.schedule();"));
     assert.ok(queue.includes("window.clearTimeout(this.refreshDebounceTimer);"));
     assert.ok(queue.includes("}, 450);"));
+    assert.ok(queue.includes("this.scheduleSettingsRevision++;"));
     assert.ok(queue.includes("this.settings.cachedSchedule = null;"));
     const debounceSet = queue.indexOf("window.setTimeout");
     const refreshCall = queue.indexOf("void this.refreshSchedule();");
@@ -3018,17 +3031,20 @@ describe("1.3.0 to 1.4.0 runtime caching, refresh recovery, and service fallback
     assert.ok(refresh.includes("this.settingsWriter.schedule();"));
     assert.ok(refresh.includes("this.tick();"));
     assert.ok(refresh.includes("this.armRefreshTimer();"));
+    assert.ok(refresh.includes("this.armMaghribTimer();"));
     assert.ok(refresh.includes("if (this.refreshFailureNotified) { this.refreshFailureNotified = false; if (announceRecovery) new Notice(\"Prayer and Hijri times refreshed after a connection problem.\", 10_000); }"));
     assert.ok(refresh.includes("this.scheduleRetryAfterFailure();"));
-    assert.ok(refresh.includes("if (!this.refreshFailureNotified) { this.refreshFailureNotified = true; const kept = this.schedule || this.settings.cachedSchedule?.schedule;"));
+    assert.ok(refresh.includes("if (!this.refreshFailureNotified || forceRefresh) { this.refreshFailureNotified = true; const kept = this.schedule || this.settings.cachedSchedule?.schedule;"));
     assert.ok(refresh.includes("\"Couldn't refresh prayer times: \" + (error instanceof Error ? error.message : \"unknown error\") + (kept ? \" Showing the last saved times and retrying shortly.\" : \" Retrying shortly.\")"));
+    assert.ok(refresh.includes("if (scheduleRevision !== this.scheduleSettingsRevision) return false;"));
 
     const retry = normalizeWhitespace(methodBody(mainTs, "scheduleRetryAfterFailure"));
     assert.ok(retry.includes("if (this.unloaded || this.refreshRetryTimer) return;"));
     assert.ok(retry.includes("window.setTimeout(() => { this.refreshRetryTimer = 0; void this.refreshSchedule(); }, 30_000);"));
 
     const arm = normalizeWhitespace(methodBody(mainTs, "armRefreshTimer"));
-    assert.ok(arm.includes("Math.max(5, this.settings.refreshMinutes) * 60_000"));
+    assert.ok(arm.includes("Math.min(MAX_REFRESH_MINUTES, Math.max(MIN_REFRESH_MINUTES, this.settings.refreshMinutes))"));
+    assert.ok(arm.includes("minutes * 60_000"));
     const refreshNow = normalizeWhitespace(methodBody(mainTs, "refreshNow"));
     assert.ok(refreshNow.includes("if (await this.refreshSchedule(false, true))"));
     assert.equal(mainTs.includes("Request failed"), false);
@@ -3049,10 +3065,12 @@ describe("1.3.0 to 1.4.0 runtime caching, refresh recovery, and service fallback
     const tick = normalizeWhitespace(methodBody(mainTs, "tick"));
     assert.ok(tick.includes("if (this.unloaded) return;"));
     assert.ok(tick.includes("const now = new Date();"));
-    assert.ok(tick.includes("this.refreshIfDayChanged(now);"));
-    assert.ok(tick.includes("this.renderStatus(now);"));
-    assert.ok(tick.includes("this.checkNotifications(now);"));
-    assert.ok(tick.includes("this.checkHijriMonthReminder(now);"));
+    assert.ok(tick.includes("this.refreshIfDayChanged(now)"));
+    assert.ok(tick.includes("this.renderStatus(now)"));
+    assert.ok(tick.includes("this.checkNotifications(now)"));
+    assert.ok(tick.includes("this.checkHijriMonthReminder(now)"));
+    assert.ok(tick.includes("finally {"));
+    assert.ok(tick.includes("this.minuteTimer = window.setTimeout(() => this.tick()"));
     for (const method of ["renderStatus", "checkNotifications", "checkHijriMonthReminder"]) {
       const signatureStart = mainTs.indexOf(`${method}(now = new Date())`);
       assert.ok(signatureStart >= 0, `${method} should accept a shared now snapshot`);
@@ -3109,11 +3127,13 @@ describe("1.3.0 to 1.4.0 runtime caching, refresh recovery, and service fallback
     assert.ok(prayerTimes.includes("const url = new URL(`https://api.aladhan.com/v1/gToH/${date}`);"));
     assert.ok(prayerTimes.includes("if (payload.code !== 200 || !payload.data?.hijri) throw new Error(\"No Hijri date returned.\");"));
     assert.ok(prayerTimes.includes("console.warn(\"Salah & Hijri Times: lightweight Hijri conversion failed; retrying with prayer timings.\", error);"));
-    assert.ok(prayerTimes.includes("return (await requestSchedule(scheduleUrl(date, settings), forceRefresh)).data.date.hijri;"));
+    assert.ok(prayerTimes.includes("const fallback = await requestSchedule(scheduleUrl(date, settings), forceRefresh);"));
+    assert.ok(prayerTimes.includes("const hijri = fallback.data?.date?.hijri;"));
+    assert.ok(prayerTimes.includes("if (!hijri) throw new Error(\"The prayer service returned incomplete data.\");"));
     assert.ok(prayerTimes.includes("if (settings.latitudeAdjustmentMethod) { url.searchParams.set(\"latitudeAdjustmentMethod\", String(settings.latitudeAdjustmentMethod)); }"));
     assert.ok(prayerTimes.includes("const hijriPromise = hijriDayOffset !== 0 ? requestHijriConversion(shiftGregorianDate(locationDate, hijriDayOffset), settings, forceRefresh) : Promise.resolve(payload.data.date.hijri);"));
     assert.ok(prayerTimes.includes("const [hijri, nextFajr] = await Promise.all([hijriPromise, nextFajrPromise]);"));
-    const convertedIndex = prayerTimes.indexOf("return (await requestSchedule(scheduleUrl(date, settings), forceRefresh)).data.date.hijri;");
+    const convertedIndex = prayerTimes.indexOf("const fallback = await requestSchedule(scheduleUrl(date, settings), forceRefresh);");
     assert.ok(convertedIndex > prayerTimes.indexOf("try {"), "fallback must be inside catch");
 
     const calendar = normalizeWhitespace(calendarTs);
@@ -3124,6 +3144,9 @@ describe("1.3.0 to 1.4.0 runtime caching, refresh recovery, and service fallback
     assert.ok(calendar.includes("console.warn(\"Salah calendar: Hijri label endpoint failed; using the full calendar response.\", error);"));
     assert.ok(calendar.includes("const entries = await this.fetchCalendarMonth(\"calendar\", year, month);"));
     assert.ok(calendar.includes("if (!labels.size) throw new Error(\"The calendar service returned no Hijri labels.\");"));
+    assert.ok(calendar.includes("const entries = mapCalendarDates(payload.data); if (!entries.length) throw new Error(\"The calendar service returned no calendar dates.\");"));
+    assert.ok(calendar.includes("if (!complete) throw new Error(\"Unable to load all dates for this calendar month. Try again.\");"));
+    assert.ok(calendar.includes("if (!complete) throw new Error(\"Unable to load all Hijri labels for this calendar month. Try again.\");"));
     assert.ok(calendar.includes("if (this.settings.latitudeAdjustmentMethod) { query.set(\"latitudeAdjustmentMethod\", String(this.settings.latitudeAdjustmentMethod)); }"));
 
     const bridge = normalizeWhitespace(readRepoFile("src/obsidian-http.ts"));
@@ -3140,7 +3163,7 @@ describe("1.3.0 to 1.4.0 runtime caching, refresh recovery, and service fallback
     assert.ok(calendar.includes("const responseCache = new RequestCache<string, CalendarEntry[]>(CALENDAR_CACHE_MONTHS);"));
     assert.ok(calendar.includes("const hijriLabelCache = new RequestCache<string, Map<string, HijriLabel>>(CALENDAR_CACHE_MONTHS);"));
     assert.ok(calendar.includes("const composedMonthCache = new LruCache<string, CalendarEntry[]>(CALENDAR_CACHE_MONTHS);"));
-    assert.ok(calendar.includes("const cached = composedMonthCache.get(cacheKey); if (cached) return cached;"));
+    assert.ok(calendar.includes("const cached = composedMonthCache.get(cacheKey); if (cached && cached.length) return cached;"));
     assert.ok(calendar.includes("if (complete) composedMonthCache.set(cacheKey, result);"));
     assert.equal((calendar.match(/complete = false;/g) ?? []).length, 2);
     assert.ok(calendar.includes("return [] as CalendarEntry[];"));
@@ -3155,6 +3178,7 @@ describe("1.3.0 to 1.4.0 runtime caching, refresh recovery, and service fallback
     const neighbours = normalizeWhitespace(methodBody(calendarTs, "prefetchNeighbors"));
     assert.ok(neighbours.includes("const targets = [-1, 1].map(amount => {"));
     assert.ok(neighbours.includes("if (!this.modalEl.isConnected) return;"));
+    assert.ok(neighbours.includes("await Promise.all(targets.map(target => this.prefetchMonth(target)));"));
     const schedulePrefetch = normalizeWhitespace(methodBody(calendarTs, "schedulePrefetch"));
     assert.ok(schedulePrefetch.includes("window.clearTimeout(this.prefetchTimer);"));
     assert.ok(schedulePrefetch.includes("if (this.modalEl.isConnected) void this.prefetchNeighbors();"));
@@ -3199,7 +3223,8 @@ describe("1.3.0 to 1.4.0 runtime caching, refresh recovery, and service fallback
     assert.ok(notifications.includes("const timeZone = this.schedule.timezone;"));
     assert.ok(notifications.includes("const nowDateKey = locationDateKey(now, timeZone);"));
     assert.ok(notifications.includes("const nowMinute = minutesAtLocation(now, timeZone);"));
-    assert.ok(notifications.includes("const resolveNext = createNextOccurrenceResolver(now, timeZone);"));
+    assert.ok(notifications.includes("if (resolveNext === null) resolveNext = createNextOccurrenceResolver(now, timeZone);"));
+    assert.ok(notifications.includes("localMinuteIndex(target, timeZone) - nowMinuteIndex === lead"));
     assert.ok(notifications.includes("nowDateKey + \"|reached|\" + event.kind + \"|\" + event.name + \"|\" + event.time"));
     assert.ok(notifications.includes("locationDateKey(target, timeZone) + \"|before-\" + lead + \"|\" + event.kind + \"|\" + event.name + \"|\" + event.time"));
     assert.ok(notifications.includes("this.collectSpecialDayMessages(remember);"));

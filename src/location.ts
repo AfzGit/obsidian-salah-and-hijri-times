@@ -1,4 +1,4 @@
-import { Notice, requestUrl } from "obsidian";
+import { requestUrl } from "obsidian";
 import type { Coordinates } from "./types";
 import { parseIpLocation } from "./coordinates";
 
@@ -48,7 +48,7 @@ async function loadProvider(url: string, check: (data: Record<string, unknown>) 
   return parseIpLocation(data);
 }
 
-export async function detectLocation(announceSuccess = true): Promise<{ coordinates: Coordinates; name: string }> {
+export async function detectLocation(): Promise<{ coordinates: Coordinates; name: string }> {
   const providers: Provider[] = [
     {
       name: "ipwho.is",
@@ -70,11 +70,8 @@ export async function detectLocation(announceSuccess = true): Promise<{ coordina
     }),
   );
   try {
-    const result = await firstSuccessful(attempts);
-    if (announceSuccess) new Notice("Approximate location detected: " + result.name + ". Review it in settings.", 10_000);
-    return result;
+    return await firstSuccessful(attempts);
   } catch {
-    new Notice("Automatic location detection failed. Enter latitude and longitude in plugin settings.", 10_000);
     throw new Error("No IP location provider returned valid coordinates.");
   }
 }

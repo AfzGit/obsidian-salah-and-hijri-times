@@ -15,6 +15,8 @@ export interface CoalescedWriterOptions<T> {
 
   serialize?: (value: T) => string;
 
+  clone?: (value: T) => T;
+
   onError?: (error: unknown) => void;
 }
 
@@ -22,6 +24,7 @@ export class CoalescedWriter<T> {
   private readonly delay: number;
   private readonly timers: WriterTimers;
   private readonly serialize: (value: T) => string;
+  private readonly clone: (value: T) => T;
   private timer: unknown = null;
   private chain: Promise<void> = Promise.resolve();
   private lastSavedSignature: string | null = null;
@@ -31,6 +34,13 @@ export class CoalescedWriter<T> {
     this.delay = options.delay ?? 400;
     this.timers = options.timers;
     this.serialize = options.serialize ?? ((value: T) => JSON.stringify(value));
+    this.clone = options.clone ?? ((value: T) => {
+      try {
+        return JSON.parse(JSON.stringify(value)) as T;
+      } catch {
+        return value;
+      }
+    });
   }
 
   get hasPendingTimer(): boolean {
@@ -42,7 +52,13 @@ export class CoalescedWriter<T> {
     if (this.timer !== null) this.timers.clearTimeout(this.timer);
     this.timer = this.timers.setTimeout(() => {
       this.timer = null;
-      void this.flush().catch(error => this.options.onError?.(error));
+      void this.flush().catch(error => {
+        try {
+          this.options.onError?.(error);
+        } catch (handlerError) {
+          console.error("CoalescedWriter error handler failed.", handlerError);
+        }
+      });
     }, this.delay);
   }
 
@@ -58,7 +74,7 @@ export class CoalescedWriter<T> {
       const signature = this.serialize(value);
       if (signature === this.lastSavedSignature) return;
 
-      const snapshot = JSON.parse(signature) as T;
+      const snapshot = this.clone(value);
       await this.options.save(snapshot);
       this.lastSavedSignature = signature;
     };

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const REF_PREFIX = "--ref";
 const CATEGORY_ORDER = [
@@ -19,14 +19,15 @@ function gitText(root, args) {
   return execFileSync("git", ["-C", root, ...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 64 * 1024 * 1024,
   });
 }
 
 function listTrackedFiles(root, ref) {
   if (ref) {
-    return gitText(root, ["ls-tree", "-r", "--name-only", ref]).split("\n").filter(Boolean);
+    return gitText(root, ["ls-tree", "-r", "-z", "--name-only", ref]).split("\0").filter(Boolean);
   }
-  return gitText(root, ["ls-files"]).split("\n").filter(Boolean);
+  return gitText(root, ["ls-files", "-z"]).split("\0").filter(Boolean);
 }
 
 function readTrackedFile(root, ref, file) {
@@ -51,7 +52,7 @@ function isVendoredAgentDoc(file) {
 function developerSection(readme) {
   const lines = readme.replace(/\r\n/g, "\n").split("\n");
   const start = lines.findIndex((line) => /^## For Developers\s*$/.test(line));
-  if (start === -1) return "";
+  if (start === -1) return null;
   let end = lines.length;
   for (let index = start + 1; index < lines.length; index++) {
     if (/^## /.test(lines[index])) {
@@ -93,7 +94,8 @@ function measure(root, ref) {
     } else if (file === "README.md") {
       const readme = readTrackedFile(root, ref, file);
       add("README.md (whole)", readme);
-      add("README.md (developer section)", developerSection(readme));
+      const developer = developerSection(readme);
+      if (developer !== null) add("README.md (developer section)", developer);
     } else if (file === "docs/agent-instructions-audit.md") {
       add("Audit report (docs/agent-instructions-audit.md)", readTrackedFile(root, ref, file));
     } else if (file.startsWith(".agents/skills/")) {
@@ -139,12 +141,25 @@ function main() {
       return;
     }
   }
-  if (args.includes("--json")) {
-    console.log(JSON.stringify({ ref: ref ?? "worktree", categories: Object.fromEntries(measure(root, ref)) }, null, 2));
-    return;
+  try {
+    if (args.includes("--json")) {
+      console.log(JSON.stringify({ ref: ref ?? "worktree", categories: Object.fromEntries(measure(root, ref)) }, null, 2));
+      return;
+    }
+    printTable(ref ? `Baseline (${ref})` : "Working tree", measure(root, ref));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
   }
-  printTable(ref ? `Baseline (${ref})` : "Working tree", measure(root, ref));
 }
 
-const isDirect = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
-if (isDirect) main();
+function isDirectInvocation() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(path.resolve(process.argv[1]));
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectInvocation()) main();

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +57,72 @@ function scanJavaScript(text, stripStrings = false) {
       if (index < text.length) {
         result += "  ";
         index += 2;
+      }
+      continue;
+    }
+    if (char === "`" && stripStrings) {
+      result += "`";
+      index++;
+      while (index < text.length) {
+        const current = text[index];
+        if (current === "\\") {
+          result += "  ";
+          index += 2;
+          continue;
+        }
+        if (current === "`") {
+          result += "`";
+          index++;
+          break;
+        }
+        if (current === "$" && text[index + 1] === "{") {
+          result += "${";
+          index += 2;
+          let depth = 1;
+          while (index < text.length && depth > 0) {
+            const inner = text[index];
+            if (inner === "\\") {
+              result += "  ";
+              index += 2;
+              continue;
+            }
+            if (inner === "\"" || inner === "'") {
+              const quote = inner;
+              result += quote;
+              index++;
+              while (index < text.length) {
+                const value = text[index];
+                if (value === "\\") {
+                  result += "  ";
+                  index += 2;
+                  continue;
+                }
+                if (value === quote) {
+                  result += quote;
+                  index++;
+                  break;
+                }
+                result += value === "\n" ? "\n" : " ";
+                index++;
+              }
+              continue;
+            }
+            if (inner === "{") depth++;
+            if (inner === "}") {
+              depth--;
+              if (depth === 0) {
+                result += "}";
+                index++;
+                break;
+              }
+            }
+            result += inner;
+            index++;
+          }
+          continue;
+        }
+        result += current === "\n" ? "\n" : " ";
+        index++;
       }
       continue;
     }
@@ -330,7 +396,9 @@ function parseFrontmatter(text, displayPath) {
     throw new Error(`${displayPath} has no closing frontmatter delimiter.`);
   }
   const data = {};
+  const seenKeys = new Set();
   let currentKey = null;
+  let currentIsList = false;
   for (let index = 1; index < closing; index++) {
     const line = lines[index];
     if (!line.trim() || line.trimStart().startsWith("#")) continue;
@@ -346,10 +414,17 @@ function parseFrontmatter(text, displayPath) {
       }
       const key = match[1].trim();
       if (!key) throw new Error(`${displayPath}:${index + 1} has an empty YAML key.`);
+      if (seenKeys.has(key)) throw new Error(`${displayPath}:${index + 1} has duplicate YAML key "${key}".`);
+      seenKeys.add(key);
       const rawValue = match[2].trim();
       if (!rawValue) {
         data[key] = {};
         currentKey = key;
+        currentIsList = false;
+      } else if (rawValue === "[]") {
+        data[key] = [];
+        currentKey = key;
+        currentIsList = true;
       } else if (/^[|>][+-]?$/.test(rawValue)) {
         const blockLines = [];
         let nextIndex = index + 1;
@@ -369,21 +444,36 @@ function parseFrontmatter(text, displayPath) {
           ? blockLines.join(" ").trim()
           : blockLines.join("\n").trim();
         currentKey = null;
+        currentIsList = false;
         index = nextIndex - 1;
       } else {
         data[key] = frontmatterScalar(rawValue, displayPath, index + 1);
         currentKey = null;
+        currentIsList = false;
       }
       continue;
     }
     if (currentKey === null || typeof data[currentKey] !== "object" || data[currentKey] === null) {
       throw new Error(`${displayPath}:${index + 1} has unexpected indentation.`);
     }
+    if (content.startsWith("- ")) {
+      if (!currentIsList || !Array.isArray(data[currentKey])) {
+        throw new Error(`${displayPath}:${index + 1} is not a valid YAML list item.`);
+      }
+      data[currentKey].push(frontmatterScalar(content.slice(2).trim(), displayPath, index + 1));
+      continue;
+    }
+    if (currentIsList || Array.isArray(data[currentKey])) {
+      throw new Error(`${displayPath}:${index + 1} is not a valid YAML list item.`);
+    }
     const nested = content.match(/^([^:\s][^:]*?)\s*:\s*(.*)$/);
     if (!nested) {
       throw new Error(`${displayPath}:${index + 1} is not a valid nested YAML line.`);
     }
     const nestedKey = nested[1].trim();
+    if (Object.prototype.hasOwnProperty.call(data[currentKey], nestedKey)) {
+      throw new Error(`${displayPath}:${index + 1} has duplicate YAML key "${nestedKey}".`);
+    }
     const nestedRaw = nested[2].trim();
     if (!nestedRaw) {
       throw new Error(`${displayPath}:${index + 1} has an empty nested value.`);
@@ -469,9 +559,17 @@ function runtimeSourceFiles(root) {
   const files = ["main.ts"];
   const srcDirectory = path.join(root, "src");
   if (!existsSync(srcDirectory)) throw new Error("src/ is missing.");
-  for (const entry of readdirSync(srcDirectory, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith(".ts")) files.push(`src/${entry.name}`);
-  }
+  const visit = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const fullPath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        visit(fullPath);
+      } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+        files.push(path.relative(root, fullPath).split(path.sep).join("/"));
+      }
+    }
+  };
+  visit(srcDirectory);
   return files.sort();
 }
 
@@ -485,7 +583,8 @@ function checkRuntimeNodeFree(root) {
     const source = readText(root, relativePath);
     const code = stripComments(source);
     const codeWithoutStrings = stripCommentsAndStrings(source);
-    for (const { specifier, index } of extractModuleSpecifiers(source)) {
+    for (const { specifier, index, typeOnly } of extractModuleSpecifiers(source)) {
+      if (typeOnly) continue;
       if (
         BUILTIN_MODULES.has(specifier) ||
         specifier.startsWith("node:") ||
@@ -494,7 +593,7 @@ function checkRuntimeNodeFree(root) {
         violations.push(`${relativePath}:${lineNumberAt(code, index)} imports Node/Electron module "${specifier}"`);
       }
     }
-    const requireMatch = code.match(/(?<![.\w$])require\s*\(/);
+    const requireMatch = codeWithoutStrings.match(/(?<![.\w$])require\s*\(/);
     if (requireMatch) {
       violations.push(`${relativePath}:${lineNumberAt(code, requireMatch.index ?? 0)} calls require()`);
     }
@@ -543,6 +642,9 @@ function checkReleaseWorkflow(root) {
     if (!pattern.test(workflow)) {
       throw new Error(`release workflow is missing the ${label} step.`);
     }
+  }
+  if (!/node release-notes\.mjs\s+"?\$\{?GITHUB_REF_NAME\}?"?/.test(workflow)) {
+    throw new Error("release workflow must pass the pushed tag ref to release-notes.mjs.");
   }
   if (
     !workflow.includes("GITHUB_REF#refs/tags/") ||
@@ -888,8 +990,9 @@ function checkPackageScripts(root) {
   if (!/\bnode\s+scripts\/verify-repo\.mjs\b/.test(verify)) {
     throw new Error("package.json verify script must run node scripts/verify-repo.mjs.");
   }
-  if (!/\beslint\b/.test(String(scripts["lint:obsidian"] ?? ""))) {
-    throw new Error("package.json lint:obsidian script must run eslint.");
+  const lint = String(scripts["lint:obsidian"] ?? "");
+  if (!/\beslint\b/.test(lint) || !/--max-warnings=0\b/.test(lint)) {
+    throw new Error("package.json lint:obsidian must run eslint with --max-warnings=0.");
   }
   const build = String(scripts.build ?? "");
   if (!/\btsc\s+--noEmit\b/.test(build) || !/\besbuild\b/.test(build)) {
@@ -900,6 +1003,10 @@ function checkPackageScripts(root) {
   }
   if (!/\bnode\s+version-bump\.mjs\b/.test(String(scripts["bump:patch"] ?? ""))) {
     throw new Error("package.json bump:patch script must run node version-bump.mjs.");
+  }
+  const engines = String(pkg.engines?.node ?? "");
+  if (!engines.includes("20.19") || !engines.includes("22.13")) {
+    throw new Error("package.json engines.node must declare the supported Node 20.19+/22.13+/24+ versions.");
   }
   const dev = String(scripts.dev ?? "");
   if (!/\besbuild\b/.test(dev) || !/--watch\b/.test(dev) || !/--sourcemap=inline\b/.test(dev)) {
@@ -1015,9 +1122,13 @@ function main() {
   }
 }
 
-const modulePath = fileURLToPath(import.meta.url);
-const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : "";
-const isDirect =
-  modulePath === invokedPath &&
-  path.basename(modulePath) === "verify-repo.mjs";
-if (isDirect) main();
+function isDirectInvocation() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(path.resolve(process.argv[1]));
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectInvocation()) main();

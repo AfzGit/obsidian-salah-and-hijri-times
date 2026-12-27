@@ -4,7 +4,7 @@ Obsidian plugin for prayer times, Iqama, Hijri dates, and reminders. Runs on des
 
 ## Commands
 
-- `npm run verify` — repo invariant checks (versions/CHANGELOG, mobile runtime, generated files, release workflow, time-wheel/CSS sync, CSS lint bans, test discovery, command wiring, settings merges, skill frontmatter). Required before finishing.
+- `npm run verify` — repo invariant checks (versions/CHANGELOG, mobile runtime, generated files, release workflow, time-wheel/CSS sync, CSS lint bans, test discovery, command wiring, settings merges, skill frontmatter, package scripts, Node-only test compatibility). Required before finishing.
 - `npm run lint:obsidian` — ESLint with `eslint-plugin-obsidianmd`; zero errors and warnings.
 - `npm run build` — only typecheck (`tsc --noEmit`) plus minified `main.js`.
 - `npm test` — bundles every `tests/*.test.ts` and runs `node --test`.
@@ -26,7 +26,7 @@ Before finishing, run `npm run verify`, `npm run lint:obsidian`, `npm run build`
 - `origin` — `https://github.com/AfzGit/obsidian-salah-and-hijri-times.git`
 - `forgejo` — `https://forgejo.home.arpa/afz/obsidian-salah-and-hijri-times.git`
 
-If Forgejo fails with "unable to get local issuer certificate", run `git config http.sslBackend schannel` in this clone and retry.
+On Windows, if Forgejo fails with "unable to get local issuer certificate", run `git config http.sslBackend schannel` in this clone and retry.
 
 ## Releases and vault copies
 

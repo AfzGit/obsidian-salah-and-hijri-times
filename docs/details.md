@@ -65,7 +65,7 @@ Available tokens:
 
 ## Notifications and reminders
 
-An Obsidian notice can appear when a prayer, enabled Iqama, or custom event is reached. Notices stay visible for 10 seconds. Optional sound is generated locally. You can set separate advance reminders for prayer/custom events and Iqama; each event's reached-time and advance notices can be enabled or disabled individually. Islamic calendar events (Ashura, Ramadan, the last 10 nights, Eid, Arafah, Dhu al-Hijjah, Tashreeq, and holy-month starts) also have independent notification toggles and are enabled by default. Each enabled Islamic calendar event gets one notice per day.
+An Obsidian notice can appear when a prayer, enabled Iqama, or custom event is reached. Notices stay visible for 10 seconds. Optional sound is generated locally. You can set separate advance reminders for prayer/custom events and Iqama; each event's reached-time and advance notices can be enabled or disabled individually. Islamic calendar events (Ashura, Ramadan, the last 10 nights, Eid, Arafah, Dhu al-Hijjah, Tashreeq, and holy-month starts) also have independent notification toggles and are enabled by default. Each enabled single-day event gets one notice on its day; period events (Ramadan, the last 10 nights, the first 10 days of Dhu al-Hijjah, and Tashreeq) notify only on their first day.
 
 The new Hijri month reminder appears after 3 am on the first day of a Hijri month, at most once per month. It asks you to check the offset against the local moon sighting, and offers **Yes** (acknowledge), **No, update now** (open the Hijri offset editor), and **Don't remind me** (turn future reminders off; the setting can be re-enabled later).
 
@@ -136,6 +136,7 @@ The tests cover clock math, rollover and location timezones, daylight-saving ins
 - `src/calendar.ts`: Hijri/Gregorian calendar, API loading, stable six-week grid, month/event/day keyboard navigation, highlights, and selected-day prayer times.
 - `src/calendar-cache.ts`: bounded month caches, in-flight request deduplication, and shifted-month relabelling.
 - `src/calendar-data.ts`: validated calendar records, fasting/Jummah markers, and Islamic midnight/Last Third.
+- `src/calendar-fallback.ts`: fallback from invalid Hijri months to Gregorian months.
 - `src/calendar-highlights-modal.ts`: category, weekday, and colour controls.
 - `src/islamic-events.ts`: special-day definitions, highlight computation, event-date navigation, notices, and the default colour palette.
 - `src/jumuah.ts`: Khutbah/Jumu'ah time resolution, including reference-cycle handling.
@@ -144,13 +145,16 @@ The tests cover clock math, rollover and location timezones, daylight-saving ins
 - `src/persistence.ts`: coalesced, serialized settings writer.
 - `src/schedule-cache.ts`: validation for the persisted startup schedule.
 - `src/notification-ledger.ts`: notification deduplication across ticks and reloads.
+- `src/event-rules.ts`: notification rule defaults and immutable toggles.
 - `src/schedule-events.ts`: Iqama, Jumu'ah, and custom event construction.
 - `src/location.ts` and `src/location-picker.ts`: concurrent IP location detection and debounced place search.
 - `src/coordinates.ts`: shared WGS84 coordinate validation and IP-location payload parsing.
 - `src/prayer-times.ts`: prayer API loading, lightweight Hijri conversion, date adjustment, and midnight/Last Third calculation.
+- `src/http.ts`: retry, backoff, and error formatting for service requests.
 - `src/obsidian-http.ts`: shared `requestUrl()` JSON fetch with retry and named errors.
 - `src/settings.ts`: defaults, nested settings merge, legacy highlight migration, and Jumu'ah reference normalization.
-- `src/status-template.ts`: status bar token rendering.
+- `src/settings-values.ts`: strict numeric and coordinate input parsing.
+- `src/status-template.ts`: cached status bar token rendering.
 - `src/calculation-methods.ts`: labeled AlAdhan method IDs.
 - `src/ui-icons.ts`: shared Lucide icon helpers for text buttons, headings, and inline labels.
 - `src/time.ts`: clock math, timezone-aware next-occurrence resolution, and countdown.
@@ -159,6 +163,7 @@ The tests cover clock math, rollover and location timezones, daylight-saving ins
 - `tests/plugin.test.ts`: Node test-runner coverage for platform-independent business logic.
 - `tests/fixed-bugs.test.ts`: property tests derived from fixed bugs.
 - `tests/invariants.test.ts`: exhaustive/property invariants over pure logic.
+- `tests/property-harness.ts`: deterministic property-test helpers.
 - `tests/repo-guards.test.ts`: executable repository guards and mutation proofs.
 - `scripts/verify-repo.mjs`: the named invariant checks used by `npm run verify`.
 - `scripts/run-tests.mjs` and `scripts/test-files.mjs`: auto-discovery and bundling for every `tests/*.test.ts` file.

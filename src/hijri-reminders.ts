@@ -4,7 +4,7 @@ export function shouldShowHijriMonthReminder(
   enabled: boolean,
   lastShownKey: string,
 ): string | null {
-  if (!enabled || hour < 3) return null;
+  if (!enabled || !Number.isInteger(hour) || hour < 3 || hour > 23) return null;
   const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(hijriNumeric);
   if (!match) return null;
   const day = Number(match[1]);

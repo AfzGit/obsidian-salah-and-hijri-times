@@ -6,8 +6,9 @@ export function discoverTestFiles(root) {
   let entries;
   try {
     entries = readdirSync(testsDirectory, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return [];
+    throw error;
   }
   return entries
     .filter((entry) => entry.isFile() && entry.name.endsWith(".test.ts"))

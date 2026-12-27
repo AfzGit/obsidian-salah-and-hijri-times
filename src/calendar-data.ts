@@ -19,7 +19,9 @@ export interface CalendarEntry {
 export interface FastingMarkers { monthly: boolean; weekly: boolean; jummah: boolean }
 
 function localDate(day: number, month: number, year: number): Date | null {
-  const date = new Date(year, month - 1, day);
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  date.setHours(0, 0, 0, 0);
   return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null;
 }
 
@@ -44,17 +46,17 @@ export function parseCalendarDate(value: string): Date {
   return date;
 }
 
-function decimalInteger(value: string | number): number | null {
-  if (typeof value === "number") return Number.isInteger(value) ? value : null;
-  return /^\d+$/.test(value) ? Number(value) : null;
+function decimalInteger(value: string | number, min: number, max: number): number | null {
+  const parsed = typeof value === "number" ? value : /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : null;
 }
 
 export function mapCalendarDates(dates: CalendarApiDate[]): CalendarEntry[] {
   return dates.map(api => {
-    const hijriDay = decimalInteger(api.date.hijri.day);
-    const hijriMonth = decimalInteger(api.date.hijri.month.number);
-    const hijriYear = decimalInteger(api.date.hijri.year);
-    if (hijriDay === null || hijriDay < 1 || hijriDay > 30 || hijriMonth === null || hijriMonth < 1 || hijriMonth > 12 || hijriYear === null || hijriYear < 1) {
+    const hijriDay = decimalInteger(api.date.hijri.day, 1, 30);
+    const hijriMonth = decimalInteger(api.date.hijri.month.number, 1, 12);
+    const hijriYear = decimalInteger(api.date.hijri.year, 1, 9999);
+    if (hijriDay === null || hijriMonth === null || hijriYear === null) {
       throw new Error("Calendar service returned an invalid Hijri date.");
     }
     const gregorian = parseCalendarDate(api.date.gregorian.date);

@@ -45,6 +45,11 @@ function displayTime(value: string, use24Hour: boolean): string {
   return minutes === null ? value : formatClock(minutes, use24Hour);
 }
 
+function parseHijriComponent(value: unknown, min: number, max: number): number | null {
+  const parsed = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : null;
+}
+
 export class PrayerCalendarModal extends Modal {
   private mode: CalendarMode = "gregorian";
   private currentHijriYear = 0;
@@ -52,6 +57,7 @@ export class PrayerCalendarModal extends Modal {
   private year: number;
   private month: number;
   private loadSequence = 0;
+  private modeSequence = 0;
   private selectedEntry: CalendarEntry | null = null;
   private entries: CalendarEntry[] = [];
   private legendEl: HTMLElement | null = null;
@@ -109,7 +115,8 @@ export class PrayerCalendarModal extends Modal {
     this.year = year;
   }
 
-  private async findCurrentHijriMonth() {
+  private async findCurrentHijriMonth(token?: number): Promise<boolean> {
+    const requestToken = token ?? ++this.modeSequence;
     const requestedMode = this.mode;
     const today = this.todayParts();
     this.mode = "gregorian";
@@ -117,6 +124,7 @@ export class PrayerCalendarModal extends Modal {
     this.month = today.month;
     try {
       const entries = await this.loadMonth();
+      if (requestToken !== this.modeSequence) return false;
       const todayKey = this.todayKey();
       const todayEntry = entries.find(entry => entry.dateKey === todayKey);
       if (todayEntry) {
@@ -126,25 +134,30 @@ export class PrayerCalendarModal extends Modal {
     } catch (error) {
       console.warn("Salah calendar could not determine the current Hijri month.", error);
     }
+    if (requestToken !== this.modeSequence) return false;
     const view = resolveCalendarView(requestedMode, this.currentHijriYear, this.currentHijriMonth, today);
     this.mode = view.mode;
     this.year = view.year;
     this.month = view.month;
     if (view.fellBack) new Notice("Couldn't determine the Hijri month; showing Gregorian months.", 10_000);
+    return true;
   }
 
   private async selectMode(value: string) {
+    const token = ++this.modeSequence;
     this.mode = value as CalendarMode;
     if (this.mode === "gregorian") {
       const today = this.todayParts();
       this.year = today.year;
       this.month = today.month;
     } else if (!this.currentHijriYear) {
-      await this.findCurrentHijriMonth();
+      const resolved = await this.findCurrentHijriMonth(token);
+      if (!resolved || token !== this.modeSequence) return;
     } else {
       this.year = this.currentHijriYear;
       this.month = this.currentHijriMonth;
     }
+    if (token !== this.modeSequence) return;
     if (this.modalEl.isConnected) void this.render();
   }
 
@@ -206,7 +219,11 @@ export class PrayerCalendarModal extends Modal {
     } catch (error) {
       if (sequence !== this.loadSequence || !this.contentEl.isConnected) return;
       this.entries = [];
-      detail.setText(error instanceof Error ? error.message : "Unable to load this calendar month.");
+      this.resetGrid(grid);
+      detail.empty();
+      detail.createEl("p", { text: error instanceof Error ? error.message : "Unable to load this calendar month." });
+      const retry = detail.createEl("button", { cls: "salah-calendar-retry", text: "Retry", attr: { type: "button" } });
+      retry.addEventListener("click", () => void this.render());
       console.warn("Salah calendar could not be loaded.", error);
     }
   }
@@ -225,13 +242,12 @@ export class PrayerCalendarModal extends Modal {
       const target = this.targetMonth(amount);
       return { mode, year: target.year, month: target.month };
     });
-    for (const target of targets) {
-      if (!this.modalEl.isConnected) return;
-      await this.prefetchMonth(target);
-    }
+    if (!this.modalEl.isConnected) return;
+    await Promise.all(targets.map(target => this.prefetchMonth(target)));
   }
 
   private async prefetchMonth(target: { mode: CalendarMode; year: number; month: number }): Promise<void> {
+    if (!this.modalEl.isConnected) return;
     const coordinates = this.settings.coordinates;
     if (!coordinates) return;
     const key = calendarMonthCacheKey({
@@ -325,10 +341,16 @@ export class PrayerCalendarModal extends Modal {
 
   private async goToToday(): Promise<void> {
     if (this.mode === "hijri") {
-      if (!this.currentHijriYear) await this.findCurrentHijriMonth();
-      if (!this.currentHijriYear) return;
-      this.year = this.currentHijriYear;
-      this.month = this.currentHijriMonth;
+      if (!this.currentHijriYear && !(await this.findCurrentHijriMonth())) return;
+      if (this.mode === "hijri") {
+        if (!this.currentHijriYear) return;
+        this.year = this.currentHijriYear;
+        this.month = this.currentHijriMonth;
+      } else {
+        const today = this.todayParts();
+        this.year = today.year;
+        this.month = today.month;
+      }
     } else {
       const today = this.todayParts();
       this.year = today.year;
@@ -501,7 +523,7 @@ export class PrayerCalendarModal extends Modal {
       latitudeAdjustmentMethod: this.settings.latitudeAdjustmentMethod,
     });
     const cached = composedMonthCache.get(cacheKey);
-    if (cached) return cached;
+    if (cached && cached.length) return cached;
 
     let complete = true;
     let result: CalendarEntry[];
@@ -528,6 +550,7 @@ export class PrayerCalendarModal extends Modal {
             return [] as CalendarEntry[];
           }
         }));
+        if (!complete) throw new Error("Unable to load all dates for this calendar month. Try again.");
         const entriesByDate = new Map<string, CalendarEntry>();
         for (const entries of months) {
           for (const entry of entries) entriesByDate.set(entry.dateKey, entry);
@@ -555,6 +578,7 @@ export class PrayerCalendarModal extends Modal {
             return new Map<string, HijriLabel>();
           }
         }));
+        if (!complete) throw new Error("Unable to load all Hijri labels for this calendar month. Try again.");
         for (const monthMap of monthLabels) {
           for (const [dateKey, label] of monthMap) labels.set(dateKey, label);
         }
@@ -582,7 +606,9 @@ export class PrayerCalendarModal extends Modal {
         "Calendar service",
       );
       if (payload.code !== 200 || !Array.isArray(payload.data)) throw new Error("The calendar service returned invalid data.");
-      return mapCalendarDates(payload.data);
+      const entries = mapCalendarDates(payload.data);
+      if (!entries.length) throw new Error("The calendar service returned no calendar dates.");
+      return entries;
     });
   }
 
@@ -598,10 +624,10 @@ export class PrayerCalendarModal extends Modal {
         const labels = new Map<string, HijriLabel>();
         for (const item of payload.data) {
           const dateKey = normalizeCalendarDateKey(item.gregorian.date);
-          const day = Number(item.hijri.day);
-          const hijriMonth = item.hijri.month.number;
-          const hijriYear = Number(item.hijri.year);
-          if (!dateKey || !Number.isInteger(day) || day < 1 || day > 30 || !Number.isInteger(hijriMonth) || hijriMonth < 1 || hijriMonth > 12 || !Number.isInteger(hijriYear)) {
+          const day = parseHijriComponent(item.hijri.day, 1, 30);
+          const hijriMonth = parseHijriComponent(item.hijri.month.number, 1, 12);
+          const hijriYear = parseHijriComponent(item.hijri.year, 1, 9999);
+          if (!dateKey || day === null || hijriMonth === null || hijriYear === null) {
             continue;
           }
           labels.set(dateKey, { day, month: hijriMonth, year: hijriYear });
@@ -612,14 +638,17 @@ export class PrayerCalendarModal extends Modal {
         return labels;
       } catch (error) {
         console.warn("Salah calendar: Hijri label endpoint failed; using the full calendar response.", error);
-        const entries = await this.fetchCalendarMonth("calendar", year, month);
-        const labels = new Map<string, HijriLabel>();
-        for (const entry of entries) {
-          labels.set(entry.dateKey, { day: entry.hijriDay, month: entry.hijriMonth, year: entry.hijriYear });
-        }
-        if (!labels.size) throw new Error("The calendar service returned no Hijri labels.");
-        return labels;
+        throw error;
       }
+    }).catch(async (error: unknown) => {
+      console.warn("Salah calendar: retrying Hijri labels through the full calendar response.", error);
+      const entries = await this.fetchCalendarMonth("calendar", year, month);
+      const labels = new Map<string, HijriLabel>();
+      for (const entry of entries) {
+        labels.set(entry.dateKey, { day: entry.hijriDay, month: entry.hijriMonth, year: entry.hijriYear });
+      }
+      if (!labels.size) throw new Error("The calendar service returned no Hijri labels.");
+      return labels;
     });
   }
 
@@ -735,7 +764,7 @@ export class PrayerCalendarModal extends Modal {
     const fajr = adjusted.get("Fajr");
     if (!maghrib || !fajr) return;
     const nextFajr = (await this.nextDayFajr(entry)) ?? fajr;
-    if (this.selectedEntry !== entry) return;
+    if (!this.modalEl.isConnected || this.selectedEntry !== entry) return;
     const midnight = calculateMidnight(maghrib, nextFajr);
     const lastThird = calculateLastThird(maghrib, nextFajr);
     if (midnight) {

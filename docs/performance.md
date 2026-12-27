@@ -15,6 +15,15 @@ Measured on this machine against the branch-start `main` (version 1.4.0) and the
 
 Exact numbers vary by machine and CPU load; the ratios are what matter. The status-bar path now uses `NextEventTracker`, which computes the next event once per event transition instead of scanning every event on every minute tick. Generic `nextEvent` callers still get the faster timezone/date fast path, but not the cross-tick caching.
 
+## Additional runtime improvements
+
+- Status-bar template nodes are parsed and built once per template then updated in place when values change, instead of rebuilding the DOM every minute; status rendering is skipped while the status bar item is hidden.
+- Notification checking builds its ledger/resolver only when a notice candidate exists, and each minute's tick schedules its next timeout in `finally` so one failing step cannot stop updates.
+- Event/tooltip caches invalidate only when event-affecting settings change, not on cosmetic edits such as status template text or volume.
+- Time-picker wheel items are cached per render instead of querying the DOM on every scroll/wheel step.
+- Calendar previous/next month prefetch runs concurrently, and calendar detail fetches stop updating once the modal is closed.
+- Calendar label cache keys include request settings only where needed; the fallback labels path uses the query-keyed full calendar cache.
+
 ## What still bounds performance
 
 - Network calls are cached in memory for the session and only hit the service on startup/day/location/method changes or explicit refresh; after that, the dominant cost is Obsidian DOM work and minute timer scheduling.
@@ -27,4 +36,4 @@ The request to delete half the codebase without breaking anything was not met: r
 
 - Shared HTTP retry/fetch plumbing moved into one module (`src/obsidian-http.ts`), removing duplicate request stacks from prayer and calendar code.
 - Settings defaults/merging/migrations moved out of `main.ts` into tested pure code (`src/settings.ts`), removing ~90 lines from `main.ts`.
-- New tracker, validation, guards, and tests added code overall; plugin runtime files (main + src + styles) went from ~4,736 to ~5,096 lines. The meaningful reduction is duplicated logic/duplicated prose, not total lines.
+- New tracker, validation, guards, and tests added code overall; plugin runtime files (main + src + styles) grew from ~4,736 to ~5,300 lines after the audit fixes. The meaningful reduction is duplicated logic/duplicated prose, not total lines.

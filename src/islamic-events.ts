@@ -203,8 +203,5 @@ export function highlightsForDay(
     const weekdayId = "weekday-" + day.weekday;
     highlights.push({ id: weekdayId, label: WEEKDAY_NAMES[day.weekday], color: highlightColor(settings, weekdayId), priority: 1 });
   }
-  return highlights
-    .map((highlight, index) => ({ highlight, index }))
-    .sort((left, right) => right.highlight.priority - left.highlight.priority || left.index - right.index)
-    .map(item => item.highlight);
+  return highlights.sort((left, right) => right.priority - left.priority);
 }

@@ -9,16 +9,19 @@
  * empty, so a release cannot be published without user-facing notes.
  */
 import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
-const manifest = JSON.parse(readFileSync("manifest.json", "utf8"));
+const root = path.dirname(fileURLToPath(import.meta.url));
+const manifest = JSON.parse(readFileSync(path.join(root, "manifest.json"), "utf8"));
 const version = process.argv[2] || manifest.version;
 const output = process.argv[3];
 
-const changelog = readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n");
+const changelog = readFileSync(path.join(root, "CHANGELOG.md"), "utf8").replace(/\r\n/g, "\n");
 const lines = changelog.split("\n");
 const heading = `## ${version}`;
-const start = lines.indexOf(heading);
+const start = lines.findIndex((line) => line.trimEnd() === heading);
 
 if (start === -1) {
   console.error(`CHANGELOG.md has no "${heading}" section.`);

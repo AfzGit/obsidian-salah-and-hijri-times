@@ -21,7 +21,7 @@ A small Obsidian plugin that keeps your prayer times, Iqama times, and Hijri dat
 - **Shows what's next.** The status bar shows the next prayer, Iqama, or time of your own, a live countdown to it, and the Hijri date. Right-click it for quick actions.
 - **Opens today's schedule.** Prayer times and Iqama times side by side, with Islamic midnight, the Last Third of the night, the Hijri date, and your saved place. On Fridays it also shows Jumu'ah and the Khutbah time.
 - **Has a calendar.** Browse by Hijri month or ordinary month, colour in the days that matter to you — Jumu'ah, fasting days, special Islamic days — and click any day to see its times.
-- **Reminds you.** A notice when a prayer, Iqama, or custom time arrives (or shortly before), a once-a-day notice for special Islamic days, and a once-a-month nudge to check the Hijri date against the sighting of the moon.
+- **Reminds you.** A notice when a prayer, Iqama, or custom time arrives (or shortly before), notices for special Islamic days (on the day for single-day events and on the first day for periods), and a once-a-month nudge to check the Hijri date against the sighting of the moon.
 - **Leaves you in charge.** Your place, prayer calculation, Iqama rules, calendar colours, countdown colours, and notices are all yours to set.
 
 ## Getting Started
@@ -49,7 +49,7 @@ Settings are split into tabs: **Location**, **Prayer times**, **Calendar**, **Iq
 - The IP guess at your location is only rough — it can point at your internet provider or VPN instead of you. Set your location by name when it matters.
 - Times follow the place you save, not necessarily the clock on your device. That keeps them right even if the two are in different parts of the world.
 - If you reopen Obsidian, the last schedule you saw comes back straight away while a fresh one loads. If the connection fails, it retries on its own and tells you once, not over and over.
-- It works on desktop and on mobile. There is no tracking. It only talks to the prayer-time service for times, and to location services when you ask it to find a place.
+- It works on desktop and on mobile. There is no tracking. It talks to the prayer-time service for times, and to location services on first launch or when you ask it to find a place.
 - On Friday, Dhuhr stays in the schedule and the orange Jumu'ah row shows the Khutbah start and the Jumu'ah Iqama.
 
 ## The Fine Print
@@ -70,7 +70,7 @@ npm test                # run the tests
 npm run dev             # rebuild automatically while you edit
 ```
 
-To use a development copy, put this folder in `.obsidian/plugins/salah-hijri-times` in your vault, build it, and enable it in Obsidian. Obsidian loads the generated `main.js`.
+Requires Node.js 20.19+, 22.13+, or 24+ for the development tools. To use a development copy, put this folder in `.obsidian/plugins/salah-hijri-times` in your vault, build it, and enable it in Obsidian. Obsidian loads the generated `main.js`.
 
 ## License
 

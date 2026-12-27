@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.2
+
+- Fixed next prayers, countdowns, and reminders around daylight-saving clock changes so times near skipped or repeated hours resolve to the right moment instead of the previous day.
+- Kept years 0–99 from being treated as 1900s dates and tightened Hijri, prayer, calendar, and settings validation so malformed saved or service data falls back safely.
+- Saved prayer offsets, Hijri offset and rollover mode, and location name with the cached schedule so changing them no longer reuses stale times; discarded in-flight refreshes started before a settings change.
+- Added automatic schedule refreshes at Maghrib when using Maghrib rollover, cleared old times and timers when the location changes, and made manual refresh failures always notify.
+- Improved calendar loading with a Retry button, rejection of empty or partial months, protection against stale mode and detail requests, and concurrent previous/next month prefetching.
+- Reused status-bar elements between updates, skipped rendering while hidden, capped notification history and built it only when needed, compared advance reminders by location wall-clock minutes, and kept default notification rules when toggling events.
+- Hardened location search with a 10-second timeout and HTTP error reporting, safer IP-location parsing, prayer-service response checks, and input validation for Iqama offsets, fixed times, the time picker, and the schedule modal.
+- Fixed Jumu'ah dropdown self-references, strict Maghrib time matching, and prototype-key leaks in status templates.
+- Strengthened development checks and release tooling with warning-free lint, a declared Node engine range, broader repository guards, folder-independent release-note and version scripts, newer GitHub Actions versions, and a `.gitattributes` file for consistent line endings.
+
 ## 1.4.1
 
 - Fixed wrong countdowns and missed same-day occurrences when clocks fall back and an event time repeats.

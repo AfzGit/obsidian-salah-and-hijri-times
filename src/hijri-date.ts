@@ -2,7 +2,11 @@ const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatterFor(timeZone: string): Intl.DateTimeFormat {
   const cached = formatters.get(timeZone);
-  if (cached) return cached;
+  if (cached) {
+    formatters.delete(timeZone);
+    formatters.set(timeZone, cached);
+    return cached;
+  }
   const formatter = new Intl.DateTimeFormat("en-GB", {
     timeZone,
     year: "numeric",
@@ -79,10 +83,19 @@ function partsFromIntl(date: Date, timeZone: string): LocationDateParts | null {
   return null;
 }
 
+/** UTC timestamp from calendar fields without JavaScript's 0–99 year remapping. */
+export function wallUtcMillis(year: number, month: number, day: number, hour = 0, minute = 0, second = 0): number {
+  if (year >= 100 && year <= 9999) return Date.UTC(year, month - 1, day, hour, minute, second, 0);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, 0);
+  return date.getTime();
+}
+
 function offsetAt(date: Date, timeZone: string): number | null {
   const parts = partsFromIntl(date, timeZone);
   if (!parts) return null;
-  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  const asUtc = wallUtcMillis(parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second);
   return asUtc - Math.floor(date.getTime() / 1000) * 1000;
 }
 
@@ -93,6 +106,8 @@ function offsetEntryFor(date: Date, timeZone: string): OffsetEntry | null {
   const key = `${timeZone}|${dayStart}`;
   const cached = offsetCache.get(key);
   if (cached) {
+    offsetCache.delete(key);
+    offsetCache.set(key, cached);
     lastOffsetTimeZone = timeZone;
     lastOffsetDay = dayNumber;
     lastOffsetEntry = cached;
@@ -126,7 +141,7 @@ export function hijriAdjustmentForNow(
   maghribTime: string,
 ): number {
   if (rollover !== "maghrib") return configuredOffset;
-  const match = /^(\d{1,2}):(\d{2})/.exec(maghribTime);
+  const match = /^(\d{1,2}):(\d{2})(?:\s|$)/.exec(maghribTime);
   if (!match) return configuredOffset;
   const hour = Number(match[1]);
   const minute = Number(match[2]);
@@ -194,23 +209,27 @@ function exactOffsetAt(date: Date, timeZone: string): number | null {
   return entry.stable ? entry.offsetMs : offsetAt(date, timeZone);
 }
 
-/** All absolute instants whose local wall clock matches the given UTC-shaped wall time. */
-function matchingWallInstants(wallUtc: number, timeZone: string): number[] {
+function probeWallOffsets(wallUtc: number, timeZone: string): number[] | null {
   const offsets = new Set<number>();
   for (const hours of [-26, -15, 0, 15, 26]) {
     const offset = exactOffsetAt(new Date(wallUtc + hours * 3_600_000), timeZone);
-    if (offset === null) return [];
+    if (offset === null) return null;
     offsets.add(offset);
   }
   let guessMs = wallUtc;
   for (let attempt = 0; attempt < 3; attempt++) {
     const offset = exactOffsetAt(new Date(guessMs), timeZone);
-    if (offset === null) return [];
+    if (offset === null) return null;
     offsets.add(offset);
     const next = wallUtc - offset;
     if (next === guessMs) break;
     guessMs = next;
   }
+  return [...offsets];
+}
+
+/** All absolute instants whose local wall clock matches the given UTC-shaped wall time. */
+function matchingWallInstants(wallUtc: number, offsets: number[], timeZone: string): number[] {
   const matches: number[] = [];
   for (const offset of offsets) {
     const candidate = wallUtc - offset;
@@ -234,7 +253,31 @@ function fallbackWallInstant(year: number, month: number, day: number, hour: num
   return instant;
 }
 
-/** Matching instants for a wall time, earliest first; gap times return the adjacent resolved instant. */
+function resolveGapWallInstant(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  wallUtc: number,
+  offsets: number[],
+  timeZone: string,
+): Date {
+  let best: { instantMs: number; wallMs: number } | null = null;
+  for (const offset of offsets) {
+    const instantMs = wallUtc - offset;
+    const parts = locationDateParts(new Date(instantMs), timeZone);
+    const actualWall = wallUtcMillis(parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second);
+    if (actualWall <= wallUtc) continue;
+    if (best === null || actualWall < best.wallMs || (actualWall === best.wallMs && instantMs < best.instantMs)) {
+      best = { instantMs, wallMs: actualWall };
+    }
+  }
+  if (best !== null) return new Date(best.instantMs);
+  return fallbackWallInstant(year, month, day, hour, minute, wallUtc, timeZone);
+}
+
+/** Matching instants for a wall time, earliest first; gap times resolve to the first post-gap instant. */
 export function zonedDateTimeCandidates(
   year: number,
   month: number,
@@ -243,10 +286,12 @@ export function zonedDateTimeCandidates(
   minute: number,
   timeZone: string,
 ): Date[] {
-  const wallUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-  const matches = matchingWallInstants(wallUtc, timeZone);
+  const wallUtc = wallUtcMillis(year, month, day, hour, minute);
+  const offsets = probeWallOffsets(wallUtc, timeZone);
+  if (!offsets) return [fallbackWallInstant(year, month, day, hour, minute, wallUtc, timeZone)];
+  const matches = matchingWallInstants(wallUtc, offsets, timeZone);
   if (matches.length) return matches.map(ms => new Date(ms));
-  return [fallbackWallInstant(year, month, day, hour, minute, wallUtc, timeZone)];
+  return [resolveGapWallInstant(year, month, day, hour, minute, wallUtc, offsets, timeZone)];
 }
 
 /**

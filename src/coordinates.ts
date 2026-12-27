@@ -22,6 +22,8 @@ export function parseIpLocation(data: IpLocationPayload): { coordinates: Coordin
   const coordinates = { latitude: toNumber(data.latitude), longitude: toNumber(data.longitude) };
   if (!validCoordinates(coordinates)) throw new Error("The provider returned invalid coordinates.");
   if (coordinates.latitude === 0 && coordinates.longitude === 0) throw new Error("The provider returned a placeholder location.");
-  const name = [data.city, data.region, data.country || data.country_name].filter(Boolean).join(", ");
-  return { coordinates, name: name || "Approximate IP location" };
+  const parts = [data.city, data.region, data.country || data.country_name]
+    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .map(part => part.trim());
+  return { coordinates, name: parts.join(", ") || "Approximate IP location" };
 }

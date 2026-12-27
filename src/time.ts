@@ -1,4 +1,4 @@
-import { locationDateParts, locationOffsetMs, zonedDateTimeCandidates, zonedDateTimeToInstant } from "./hijri-date";
+import { locationDateParts, locationOffsetMs, wallUtcMillis, zonedDateTimeCandidates } from "./hijri-date";
 
 export function parseTime(value: string): number | null {
   const length = value.length;
@@ -18,8 +18,13 @@ export function parseTime(value: string): number | null {
   return hour < 24 && minute < 60 ? hour * 60 + minute : null;
 }
 
+function normalizeMinutes(totalMinutes: number): number {
+  const safe = Number.isFinite(totalMinutes) ? Math.floor(totalMinutes) : 0;
+  return ((safe % 1440) + 1440) % 1440;
+}
+
 export function formatTime(totalMinutes: number): string {
-  const wrapped = (totalMinutes % 1440 + 1440) % 1440;
+  const wrapped = normalizeMinutes(totalMinutes);
   const hour = Math.floor(wrapped / 60);
   const minute = wrapped % 60;
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
@@ -27,7 +32,7 @@ export function formatTime(totalMinutes: number): string {
 
 /** Render minutes after midnight in either 24-hour or compact 12-hour form. */
 export function formatClock(totalMinutes: number, use24Hour = false): string {
-  const wrapped = ((totalMinutes % 1440) + 1440) % 1440;
+  const wrapped = normalizeMinutes(totalMinutes);
   const hour = Math.floor(wrapped / 60);
   const minute = wrapped % 60;
   if (use24Hour) return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
@@ -46,6 +51,13 @@ export function formatClockText(value: string, use24Hour: boolean): string {
 
 export interface TimedEvent { name: string; time: string }
 export interface UpcomingEvent extends TimedEvent { delta: number }
+
+/** Stable minute index for a location's wall clock, used for minute-accurate reminders. */
+export function localMinuteIndex(date: Date, timeZone?: string): number {
+  const parts = locationDateParts(date, timeZone);
+  const dayNumber = Math.floor(wallUtcMillis(parts.year, parts.month, parts.day) / 86_400_000);
+  return dayNumber * 1440 + parts.hour * 60 + parts.minute;
+}
 
 /**
  * Instant of the next occurrence of a wall-clock time.
@@ -66,18 +78,15 @@ export function nextOccurrenceInstant(eventMinutes: number, now: Date, timeZone?
   const hour = Math.floor(eventMinutes / 60);
   const minute = eventMinutes % 60;
   const nowMs = now.getTime();
-  let best: number | null = null;
-  for (const candidate of zonedDateTimeCandidates(wall.year, wall.month, wall.day, hour, minute, timeZone)) {
-    const candidateMs = candidate.getTime();
-    if (candidateMs > nowMs && (best === null || candidateMs < best)) best = candidateMs;
+  for (let dayOffset = 0; dayOffset < 8; dayOffset++) {
+    let best: number | null = null;
+    for (const candidate of zonedDateTimeCandidates(wall.year, wall.month, wall.day + dayOffset, hour, minute, timeZone)) {
+      const candidateMs = candidate.getTime();
+      if (candidateMs > nowMs && (best === null || candidateMs < best)) best = candidateMs;
+    }
+    if (best !== null) return new Date(best);
   }
-  if (best !== null) return new Date(best);
-  for (const candidate of zonedDateTimeCandidates(wall.year, wall.month, wall.day + 1, hour, minute, timeZone)) {
-    const candidateMs = candidate.getTime();
-    if (candidateMs > nowMs && (best === null || candidateMs < best)) best = candidateMs;
-  }
-  if (best !== null) return new Date(best);
-  return zonedDateTimeToInstant(wall.year, wall.month, wall.day + 1, hour, minute, timeZone);
+  return new Date(nowMs + 86_400_000);
 }
 
 function createNextOccurrenceMsResolver(now: Date, timeZone?: string): (eventMinutes: number) => number {
@@ -92,10 +101,10 @@ function createNextOccurrenceMsResolver(now: Date, timeZone?: string): (eventMin
   }
   const wall = locationDateParts(now, timeZone);
   const nowMinutes = wall.hour * 60 + wall.minute;
-  const baseOffset = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(nowMs / 1000) * 1000;
+  const baseOffset = wallUtcMillis(wall.year, wall.month, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(nowMs / 1000) * 1000;
   const stableOffset = locationOffsetMs(new Date(nowMs + 26 * 3_600_000), timeZone) === baseOffset;
   if (!stableOffset) return eventMinutes => nextOccurrenceInstant(eventMinutes, now, timeZone).getTime();
-  const baseDayMs = Date.UTC(wall.year, wall.month - 1, wall.day) - baseOffset;
+  const baseDayMs = wallUtcMillis(wall.year, wall.month, wall.day) - baseOffset;
   return eventMinutes => {
     const dayOffset = eventMinutes <= nowMinutes ? 1 : 0;
     return baseDayMs + dayOffset * 86_400_000 + eventMinutes * 60_000;
@@ -122,6 +131,12 @@ export function nextEvent(events: TimedEvent[], now: Date, timeZone?: string): U
   return nearest;
 }
 
+interface CompiledTimedEvent {
+  event: TimedEvent;
+  minutes: number;
+  order: number;
+}
+
 /**
  * Minute-tick wrapper around nextEvent.
  *
@@ -131,12 +146,6 @@ export function nextEvent(events: TimedEvent[], now: Date, timeZone?: string): U
  * Cannot detect in-place mutation of the events array: treat it as immutable.
  * The returned object is reused between calls; copy it if you need to keep it.
  */
-interface CompiledTimedEvent {
-  event: TimedEvent;
-  minutes: number;
-  order: number;
-}
-
 export class NextEventTracker {
   private events: TimedEvent[] | null = null;
   private compiledEvents: TimedEvent[] | null = null;
@@ -168,7 +177,7 @@ export class NextEventTracker {
     if (timeZone) {
       const wall = locationDateParts(now, timeZone);
       const nowMinutes = wall.hour * 60 + wall.minute;
-      const baseOffset = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(nowMs / 1000) * 1000;
+      const baseOffset = wallUtcMillis(wall.year, wall.month, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(nowMs / 1000) * 1000;
       if (locationOffsetMs(new Date(nowMs + 26 * 3_600_000), timeZone) === baseOffset) {
         let chosen = compiled[0];
         for (const entry of compiled) {
@@ -177,7 +186,7 @@ export class NextEventTracker {
             break;
           }
         }
-        const baseDayMs = Date.UTC(wall.year, wall.month - 1, wall.day) - baseOffset;
+        const baseDayMs = wallUtcMillis(wall.year, wall.month, wall.day) - baseOffset;
         const dayMs = chosen.minutes > nowMinutes ? 0 : 86_400_000;
         return { event: chosen.event, targetMs: baseDayMs + dayMs + chosen.minutes * 60_000 };
       }
